@@ -1,0 +1,1238 @@
+/*
+ * The interface is a set of Texas road signs, and colour means what it means on the road:
+ * green guides, blue is a service, brown is a sight, yellow warns, white regulates.
+ */
+:root {
+  --green: #00563f;
+  --green-deep: #00402f;
+  --blue: #00539b;
+  --blue-deep: #003f78;
+  --brown: #6a3f1f;
+  --brown-deep: #52300f;
+  --yellow: #ffcd00;
+  --orange: #f58220;
+  --ink: #14110a;
+  --sheet: var(--green);
+  --deep: var(--green-deep);
+  --text: #fff;
+  --rule: rgb(255 255 255 / 0.24);
+  --gap: 14px;
+  --bar: 84px;
+  font-family: 'Overpass Variable', 'Highway Gothic', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: #0b1019;
+  overscroll-behavior: none;
+}
+#map {
+  position: fixed;
+  inset: 0;
+}
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+ul,
+ol {
+  list-style: none;
+  padding: 0;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+
+/* A sign is a coloured sheet with a white line just inside its edge. */
+.sign {
+  position: relative;
+  pointer-events: auto;
+  color: var(--text);
+  background: var(--sheet);
+  border-radius: 13px;
+  padding: 14px 15px;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.35), 0 10px 26px -8px rgb(4 12 24 / 0.55);
+}
+.sign::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 2px solid var(--text);
+  border-radius: 9px;
+  pointer-events: none;
+}
+.sign > * {
+  position: relative;
+}
+.blue {
+  --sheet: var(--blue);
+  --deep: var(--blue-deep);
+}
+.brown {
+  --sheet: var(--brown);
+  --deep: var(--brown-deep);
+}
+.warn {
+  --sheet: var(--yellow);
+  --deep: #eabc00;
+  --text: var(--ink);
+  --rule: rgb(20 17 10 / 0.25);
+}
+.warn.orange {
+  --sheet: var(--orange);
+  --deep: #e07010;
+}
+.solid {
+  background: var(--text);
+  color: var(--sheet);
+  font-weight: 750;
+  border-radius: 7px;
+  padding: 9px 14px 7px;
+}
+.solid:hover {
+  background: color-mix(in srgb, var(--text) 88%, var(--sheet));
+}
+.quiet {
+  opacity: 0.84;
+  font-size: 13px;
+}
+
+/* ---------- Left column ---------- */
+[hidden] {
+  display: none !important;
+}
+.guide {
+  position: absolute;
+  left: var(--gap);
+  top: var(--gap);
+  bottom: calc(var(--bar) + var(--gap) * 2);
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.mast {
+  z-index: 3;
+  padding: 15px 16px 16px;
+}
+.mast h1 {
+  font-size: 27px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.012em;
+  margin-bottom: 10px;
+}
+.search {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 0 9px;
+  height: 38px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  padding-top: 3px;
+  font-size: 15px;
+}
+.search input::placeholder {
+  color: #565c55;
+}
+.search:focus-within {
+  outline: 3px solid var(--yellow);
+}
+kbd {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.5px solid #9aa19a;
+  color: #565c55;
+  border-radius: 4px;
+  padding: 1px 6px 0;
+}
+.hits {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max(100%, 330px);
+  max-height: min(440px, 60vh);
+  overflow: auto;
+  background: #fff;
+  border-radius: 9px;
+  padding: 5px;
+  box-shadow: 0 14px 34px -8px rgb(4 12 24 / 0.6);
+}
+.hits > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.hits > button[aria-selected='true'] {
+  background: #e3efe9;
+}
+.hits small {
+  display: block;
+  font-weight: 450;
+  font-size: 13px;
+  color: #50574f;
+}
+.hits p {
+  padding: 10px;
+}
+.starts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 8px;
+}
+.starts button {
+  box-shadow: inset 0 0 0 2px #fff;
+  color: #fff;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 10px 6px 8px;
+  text-align: center;
+}
+.starts button:hover {
+  background: #fff;
+  color: var(--green);
+}
+/* On board, the road signs step out of the way of the view. */
+.guide[data-riding] .moving,
+.guide[data-riding] .places {
+  display: none;
+}
+.tabs {
+  display: none;
+}
+
+.moving {
+  padding: 13px 10px 10px;
+}
+.moving .sum {
+  padding: 0 7px 4px;
+  font-size: 15px;
+}
+.moving .sum strong {
+  font-size: 23px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.moving .quiet {
+  padding: 0 7px 4px;
+}
+.moving li button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 7px 3px;
+  border-radius: 6px;
+}
+.moving li button:hover {
+  background: var(--deep);
+}
+.moving li i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  margin-top: -2px;
+}
+.moving li i.road {
+  border-radius: 3px;
+  background: linear-gradient(90deg, #2fa36b 0 34%, #e3b11d 34% 67%, #c81e3a 67%);
+}
+.moving li b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.moving li button[aria-pressed='false'] {
+  opacity: 0.62;
+}
+.moving li button[aria-pressed='false'] i {
+  background: none !important;
+}
+.moving li button[aria-pressed='false'] span {
+  text-decoration: line-through;
+}
+
+.places {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.mileage {
+  padding: 13px 10px 10px;
+}
+.mileage button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.1;
+  padding: 6px 7px 3px;
+  border-radius: 6px;
+}
+.mileage button:hover {
+  background: var(--deep);
+}
+.mileage b {
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.sights {
+  padding: 11px 10px 9px;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+}
+.sights .head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 3px 7px 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.sights ul {
+  overflow: auto;
+  margin: 4px 0 2px;
+  scrollbar-width: thin;
+  scrollbar-color: #fff8 transparent;
+}
+.sights li button {
+  width: 100%;
+  padding: 6px 7px 4px;
+  border-radius: 6px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.sights li button:hover {
+  background: var(--deep);
+}
+.sights small {
+  display: block;
+  font-size: 13px;
+  font-weight: 450;
+  opacity: 0.9;
+}
+
+/* ---------- Panel ---------- */
+.panel {
+  position: absolute;
+  right: var(--gap);
+  top: calc(var(--gap) + 20px);
+  width: 348px;
+  max-height: calc(100% - var(--bar) - var(--gap) * 3 - 20px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 8px;
+  animation: hang 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+@keyframes hang {
+  from {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+}
+/* Like an exit tab: a small sign standing on the shoulder of the big one. */
+.panel .tab {
+  position: absolute;
+  left: 0;
+  top: -39px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--sheet);
+  box-shadow: inset 0 0 0 4px var(--sheet), inset 0 0 0 6px var(--text);
+  border-radius: 11px 11px 6px 6px;
+  padding: 8px 14px 5px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.panel .x {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  z-index: 2;
+}
+.panel .x:hover {
+  background: var(--deep);
+}
+.panel h2 {
+  font-size: 25px;
+  line-height: 1.12;
+  font-weight: 750;
+  letter-spacing: -0.008em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  padding-right: 26px;
+}
+.route {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 34px 8px 0;
+  font-size: 14px;
+  line-height: 1.15;
+  min-height: 30px;
+}
+.shield {
+  flex: none;
+  min-width: 34px;
+  max-width: 86px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  padding: 5px 7px 3px;
+  font-variant-numeric: tabular-nums;
+}
+.hits .shield {
+  border-color: transparent;
+}
+.shield.big {
+  font-size: 19px;
+  max-width: 130px;
+  padding: 6px 10px 3px;
+}
+.now {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 12px 0;
+}
+.state {
+  font-weight: 750;
+  font-size: 17px;
+}
+.state.soso,
+small.soso {
+  color: #ffe07a;
+}
+.state.bad,
+small.bad {
+  color: #ffc2a3;
+}
+.next {
+  margin-top: 7px;
+}
+.speed {
+  flex: none;
+  align-self: flex-start;
+  width: 62px;
+  background: #fff;
+  color: #111;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #111;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 4px 6px;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+}
+.speed b.long {
+  font-size: 25px;
+}
+.speed b {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 0.95;
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 14px;
+}
+.actions button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.actions button:not(.solid) {
+  border: 2px solid var(--text);
+  border-radius: 7px;
+  padding: 7px 12px 5px;
+  font-weight: 650;
+}
+.actions button:not(.solid):hover {
+  background: var(--deep);
+}
+.scroll {
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -10px;
+  padding: 0 10px 10px;
+  border-top: 2px solid var(--rule);
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.5) transparent;
+}
+.pad {
+  padding: 12px 0;
+}
+.gone {
+  padding: 30px 30px 14px 4px;
+}
+
+.line {
+  padding: 10px 0 6px;
+}
+.fold {
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 2px 0 8px 26px;
+}
+.line li {
+  position: relative;
+  padding-left: 26px;
+}
+.line li::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  bottom: -14px;
+  width: 6px;
+  background: var(--c);
+  box-shadow: 0 0 0 1.5px #fff;
+}
+.line li:last-child::before {
+  display: none;
+}
+.line li::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--c);
+  box-shadow: 0 0 0 1.5px #fff;
+}
+.line li.past::before {
+  background: color-mix(in srgb, var(--c) 45%, var(--deep));
+}
+.line li button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 5px 0 5px 4px;
+  line-height: 1.25;
+  border-radius: 5px;
+}
+.line li button:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.line li.past button {
+  opacity: 0.75;
+}
+.line time {
+  flex: none;
+  text-align: right;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.line time s {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  opacity: 0.8;
+}
+.line li[data-here] {
+  padding-bottom: 10px;
+}
+/* The vehicle itself, between the stop it left and the one ahead. */
+.line li[data-here] button::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: calc(14px + var(--f, 0) * (100% - 6px));
+  width: 18px;
+  height: 11px;
+  margin-top: -5px;
+  border-radius: 4px;
+  background: var(--yellow);
+  border: 2px solid var(--ink);
+}
+.about-vehicle {
+  border-top: 2px solid var(--rule);
+  padding-top: 12px;
+  margin-top: 6px;
+}
+.scroll > .about-vehicle:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.about-vehicle h3,
+.group h3 {
+  font-size: 16px;
+  font-weight: 700;
+}
+.model {
+  display: block;
+  width: 100%;
+  height: 118px;
+  margin: 8px 0;
+  border-radius: 8px;
+  background: var(--deep);
+  cursor: grab;
+  touch-action: pan-y;
+}
+.about-vehicle dl,
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  padding: 2px 0 8px;
+}
+dt {
+  font-size: 13px;
+  opacity: 0.85;
+}
+dd {
+  margin: 0;
+  font-weight: 650;
+}
+.about-vehicle .quiet + .quiet {
+  margin-top: 6px;
+}
+
+.board li + li {
+  border-top: 1.5px solid var(--rule);
+}
+.board button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 4px 7px;
+  line-height: 1.2;
+}
+.board button > span:nth-child(2) {
+  flex: 1;
+  font-weight: 650;
+}
+.board small {
+  display: block;
+  font-size: 13px;
+  font-weight: 450;
+  opacity: 0.92;
+}
+.board b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.board button:disabled {
+  cursor: default;
+}
+.board button:not(:disabled):hover {
+  background: var(--deep);
+}
+.group {
+  padding-bottom: 8px;
+}
+.bar {
+  flex: 1;
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.4);
+  margin: 3px 8px;
+}
+.bar i {
+  position: absolute;
+  top: 50%;
+  width: 20px;
+  height: 12px;
+  margin: -6px 0 0 -10px;
+  border: 2px solid #fff;
+  border-radius: 4px;
+}
+.flight {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+}
+.flight span {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.15;
+}
+.flight b {
+  font-size: 22px;
+  font-weight: 800;
+}
+.facts {
+  padding: 14px 0 8px;
+}
+
+/* ---------- Map controls ---------- */
+.controls {
+  position: absolute;
+  right: var(--gap);
+  bottom: calc(var(--bar) + var(--gap) * 2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.panel ~ .controls {
+  right: calc(var(--gap) * 2 + 348px);
+}
+.stack {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+}
+.stack > button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.stack > button:hover,
+.stack > button[aria-expanded='true'] {
+  background: var(--deep);
+}
+.stack > button[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: calc(100% + 14px);
+  white-space: nowrap;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 5px;
+  padding: 5px 9px 3px;
+  pointer-events: none;
+}
+.compass {
+  touch-action: none;
+  perspective: 80px;
+  cursor: grab !important;
+}
+.compass span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+}
+.compass i {
+  width: 9px;
+  height: 20px;
+  background: linear-gradient(var(--yellow) 50%, #fff 50%);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.sign.menu {
+  position: absolute;
+  right: calc(100% + 10px);
+  bottom: 0;
+  padding: 9px;
+  width: 158px;
+}
+.menu button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 8px 10px 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.menu button:hover {
+  background: var(--deep);
+}
+.menu button[aria-pressed='true'] {
+  background: #fff;
+  color: var(--green);
+}
+
+/* ---------- Riding ---------- */
+.ridebar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--bar) + var(--gap) * 2);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 9px;
+}
+.ridebar button {
+  padding: 8px 13px 6px;
+  border-radius: 6px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ridebar button:hover {
+  background: var(--deep);
+}
+.ridebar button[aria-pressed='true'] {
+  background: #fff;
+  color: var(--green);
+}
+.ridebar .off {
+  margin-left: 6px;
+  box-shadow: inset 0 0 0 2px #fff;
+}
+
+/* ---------- Timeline ---------- */
+.timeline {
+  position: absolute;
+  left: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  height: var(--bar);
+  display: grid;
+  grid-template-columns: 218px 1fr auto;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 18px;
+}
+.when b {
+  display: block;
+  font-size: 27px;
+  line-height: 1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding-top: 4px;
+}
+.when span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  margin-left: -6px;
+}
+.when button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+.when button:hover {
+  background: var(--deep);
+}
+.track {
+  position: relative;
+  height: 60px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.track svg {
+  width: 100%;
+  height: 42px;
+  display: block;
+  border-radius: 5px;
+}
+.track .hour {
+  position: absolute;
+  bottom: -1px;
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  line-height: 1;
+}
+.track .head {
+  position: absolute;
+  top: -3px;
+  height: 48px;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--yellow);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1.5px var(--green);
+}
+.track .ghost {
+  position: absolute;
+  top: 0;
+  height: 42px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+.track .read {
+  position: absolute;
+  top: -34px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 13px;
+  border-radius: 5px;
+  padding: 5px 9px 3px;
+}
+.pace {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pace > button:not(.solid) {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.pace > button:not(.solid):hover {
+  background: var(--deep);
+}
+.pace select {
+  background: var(--deep);
+  border: 0;
+  border-radius: 6px;
+  height: 34px;
+  padding: 2px 6px 0;
+}
+.live {
+  font-weight: 800;
+  font-size: 17px;
+  padding: 6px 4px 4px;
+}
+.live::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--yellow);
+  margin-right: 8px;
+}
+
+/* ---------- The rest ---------- */
+.toast {
+  position: absolute;
+  left: 50%;
+  top: var(--gap);
+  transform: translateX(-50%);
+  max-width: min(460px, 90vw);
+  font-weight: 650;
+  padding: 14px 20px 12px;
+}
+.unhide {
+  position: absolute;
+  right: var(--gap);
+  bottom: var(--gap);
+  padding: 13px 17px 10px;
+  font-weight: 650;
+}
+.about {
+  margin: auto;
+  border: 0;
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 40px);
+  padding: 8px;
+  overflow: hidden;
+}
+.about::backdrop {
+  background: rgb(4 10 20 / 0.55);
+}
+.about > div {
+  padding: 22px 24px;
+  overflow: auto;
+  max-height: calc(100dvh - 60px);
+}
+.about h2 {
+  font-size: 27px;
+  font-weight: 800;
+}
+.about h3 {
+  font-size: 18px;
+  margin: 18px 0 4px;
+}
+.about p {
+  margin: 6px 0;
+  max-width: 64ch;
+  line-height: 1.5;
+}
+.about dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+}
+.about dt {
+  font-weight: 750;
+  opacity: 1;
+  font-size: 15px;
+}
+.about dd {
+  font-weight: 450;
+}
+.about .solid {
+  margin-top: 14px;
+}
+
+@media (max-height: 800px) and (min-width: 760px) {
+  .moving li button {
+    padding: 3px 7px 1px;
+  }
+  .mileage button {
+    font-size: 16px;
+    padding: 4px 7px 2px;
+  }
+  .mast h1 {
+    font-size: 23px;
+    margin-bottom: 7px;
+  }
+}
+
+@media (max-width: 1080px) and (min-width: 760px) {
+  .timeline {
+    grid-template-columns: 200px 1fr auto;
+    gap: 12px;
+  }
+  .panel {
+    width: 318px;
+  }
+  .panel ~ .controls {
+    right: calc(var(--gap) * 2 + 318px);
+    bottom: calc(var(--bar) + var(--gap) * 2 + 62px);
+  }
+  .ridebar {
+    left: calc((100% - 318px) / 2);
+  }
+}
+
+/* ---------- Phones: signs stack, the panel becomes a sheet ---------- */
+@media (max-width: 759px) {
+  :root {
+    --gap: 8px;
+    --bar: 104px;
+  }
+  .guide {
+    right: var(--gap);
+    width: auto;
+    bottom: auto;
+    max-height: calc(100dvh - var(--bar) - 24px);
+  }
+  .mast {
+    padding: 11px 12px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 9px 12px;
+    align-items: center;
+  }
+  .mast h1 {
+    font-size: 19px;
+    margin: 3px 0 0;
+  }
+  .search {
+    height: 40px;
+  }
+  .search input {
+    font-size: 16px;
+  }
+  .search kbd {
+    display: none;
+  }
+  .hits {
+    left: auto;
+    right: 0;
+    width: calc(100vw - 40px);
+  }
+  .starts {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .tabs {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .tabs button {
+    text-align: center;
+    font-weight: 650;
+    border-radius: 6px;
+    padding: 8px 0 6px;
+    background: var(--deep);
+  }
+  .tabs button[aria-expanded='true'] {
+    background: #fff;
+    color: var(--green);
+  }
+  .guide .moving,
+  .guide .places {
+    display: none;
+  }
+  .guide[data-open='layers'] .moving {
+    display: block;
+  }
+  .guide[data-open='places'] .places {
+    display: flex;
+  }
+  .moving li button,
+  .mileage button {
+    padding-block: 9px 7px;
+  }
+  .panel {
+    left: var(--gap);
+    right: var(--gap);
+    width: auto;
+    top: auto;
+    bottom: calc(var(--bar) + var(--gap) * 2);
+    max-height: 46dvh;
+    z-index: 4;
+  }
+  .guide[data-riding] .tabs {
+    display: none;
+  }
+  .panel[data-riding] {
+    max-height: 252px;
+  }
+  .panel h2 {
+    font-size: 21px;
+  }
+  .now {
+    margin: 8px 0;
+  }
+  .controls,
+  .panel ~ .controls {
+    right: var(--gap);
+  }
+  .panel ~ .controls {
+    display: none;
+  }
+  .controls .stack:first-child:not(:last-child) {
+    display: none;
+  }
+  .stack > button {
+    width: 40px;
+    height: 40px;
+  }
+  .ridebar {
+    bottom: auto;
+    top: 76px;
+    padding: 7px;
+  }
+  .ridebar button {
+    padding: 8px 9px 6px;
+    font-size: 14px;
+  }
+  .timeline {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    gap: 6px 10px;
+    padding: 11px 14px 9px;
+  }
+  .when {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  .when b {
+    font-size: 19px;
+    white-space: nowrap;
+  }
+  .when span {
+    font-size: 12.5px;
+    overflow: hidden;
+  }
+  .track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    height: 50px;
+  }
+  .track svg {
+    height: 34px;
+  }
+  .track .head {
+    height: 40px;
+  }
+  .track .ghost {
+    height: 34px;
+  }
+  .live {
+    font-size: 15px;
+    padding: 0;
+  }
+  .pace > button:not(.solid),
+  .pace select {
+    height: 28px;
+  }
+  .pace .solid {
+    padding: 6px 9px 4px;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+}
