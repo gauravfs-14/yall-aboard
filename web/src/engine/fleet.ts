@@ -4,7 +4,7 @@ import type { LiveResponse, LiveVehicle, Mode, Network, Plane, RouteInfo } from 
 import { clock } from './clock.ts';
 import { offset, type Frame } from './frame.ts';
 import { plain, pose, type Instances } from './instances.ts';
-import { consistFor, planeModel, planeScale, type Consist } from './models.ts';
+import { consistFor, planeModel, planeScale, type Consist, type Seat, type Unit } from './models.ts';
 
 export const MODE_COLOR: Record<Mode, string> = {
   bus: '#5b8cff',
@@ -23,6 +23,8 @@ export interface Vehicle {
   route: RouteInfo;
   mode: Mode;
   line: LngLat[];
+  /** Metres above the ground at each point. Below zero in a tunnel. */
+  h: Float32Array;
   cum: number[];
   consist: Consist;
   tint: THREE.Color;
@@ -33,6 +35,7 @@ export interface Vehicle {
   lon: number;
   lat: number;
   x: number;
+  y: number;
   z: number;
   /** Direction of travel in scene space. */
   dx: number;
@@ -54,8 +57,6 @@ export interface Aircraft {
   z: number;
 }
 
-/** Metres a bus keeps to the right of the line on the map. */
-export const KERB = 2;
 const MAX = 6000;
 const LABELS = 600;
 const COLS = 16;
@@ -85,8 +86,14 @@ export class Fleet {
   readonly hidden = new Set<Mode>();
   selected: string | null = null;
   riding: string | null = null;
+  /** The moment being drawn. World sets both, so that a ride's camera and its vehicle never disagree by a frame. */
+  t = 0;
+  wall = 0;
+  /** While someone sits inside, that car is drawn as a room. */
+  inside: { id: string; seat: Seat } | null = null;
+  readonly room = new THREE.Matrix4();
   private pending: LiveVehicle[] = [];
-  private lines = new Map<string, { line: LngLat[]; cum: number[] }>();
+  private lines = new Map<string, { line: LngLat[]; cum: number[]; h: Float32Array }>();
   private consists = new Map<string, Consist>();
   private dots: THREE.Points;
   private pos = new Float32Array(MAX * 3);
@@ -217,14 +224,17 @@ export class Fleet {
       const key = `${v.agency}/${v.shape}`;
       let l = this.lines.get(key);
       if (!l) {
-        const line = decodeLine(net.shapes[v.shape]);
-        this.lines.set(key, (l = { line, cum: cumulative(line) }));
+        const line = decodeLine(net.shapes[v.shape], 6);
+        const h = new Float32Array(line.length);
+        const up = net.heights[v.shape];
+        if (up) for (let i = 0, y = 0; i < h.length; i++) h[i] = (y += up[i]) / 10;
+        this.lines.set(key, (l = { line, cum: cumulative(line), h }));
       }
       if (l.line.length < 2) continue;
       const ck = `${net.agency.id}/${route.id}`;
       let consist = this.consists.get(ck);
       if (!consist) this.consists.set(ck, (consist = consistFor(net.agency.id, `${route.short} ${route.long}`.trim(), route.mode)));
-      this.vehicles.set(v.id, { id: v.id, data: v, net, route, mode: route.mode, ...l, consist, tint: plain(consist.tint), slip: 0, slipAt: 0, d: 0, lon: 0, lat: 0, x: 0, z: 0, dx: 1, dz: 0 });
+      this.vehicles.set(v.id, { id: v.id, data: v, net, route, mode: route.mode, ...l, consist, tint: plain(consist.tint), slip: 0, slipAt: 0, d: 0, lon: 0, lat: 0, x: 0, y: 0, z: 0, dx: 1, dz: 0 });
     }
   }
 
@@ -251,7 +261,7 @@ export class Fleet {
   private along(v: Vehicle, t: number): number {
     const d = keyed(v.data.k, t);
     if (!v.slip) return d;
-    const f = Math.exp(-(performance.now() - v.slipAt) / 2500);
+    const f = Math.exp(-Math.max(0, this.wall - v.slipAt) / 2500);
     if (f < 0.01) v.slip = 0;
     return d + v.slip * f;
   }
@@ -262,13 +272,13 @@ export class Fleet {
     return Math.max(0, ((keyed(v.data.k, t + 3) - keyed(v.data.k, t - 3)) / 6) * 2.23694);
   }
 
-  point(v: Vehicle, d: number): { lon: number; lat: number; i: number } {
+  point(v: Vehicle, d: number): { lon: number; lat: number; y: number; i: number } {
     const dd = Math.min(v.cum[v.cum.length - 1], Math.max(0, d));
     const i = segmentAt(v.cum, dd);
     const f = Math.min(1, Math.max(0, (dd - v.cum[i]) / Math.max(0.01, v.cum[i + 1] - v.cum[i])));
     const a = v.line[i];
     const b = v.line[i + 1];
-    return { lon: a[0] + (b[0] - a[0]) * f, lat: a[1] + (b[1] - a[1]) * f, i };
+    return { lon: a[0] + (b[0] - a[0]) * f, lat: a[1] + (b[1] - a[1]) * f, y: v.h[i] + (v.h[i + 1] - v.h[i]) * f, i };
   }
 
   counts(): Record<Mode, number> {
@@ -308,7 +318,7 @@ export class Fleet {
   }
 
   update(frame: Frame, zoom: number, eye: THREE.Vector3, bearing: number, solid: Instances, ghost: Instances, light: number, project: THREE.Matrix4) {
-    const t = clock.now();
+    const t = this.t;
     this.uniforms.uSpin.value = (bearing * Math.PI) / 180;
     this.uniforms.uFade.value = 1 - Math.min(1, Math.max(0, (zoom - 14.4) / 0.8));
     this.uniforms.uRim.value.set(light > 0.5 ? '#ffffff' : '#0a1020');
@@ -339,21 +349,22 @@ export class Fleet {
       v.lon = p.lon;
       v.lat = p.lat;
       v.x = frame.x(p.lon);
+      v.y = p.y;
       v.z = frame.z(p.lat);
       const chosen = v.id === this.selected;
       if (this.hidden.has(v.mode) && !chosen) continue;
       const far = Math.hypot(v.x - eye.x, v.z - eye.z);
       if (near && far < 5000) {
         this.train(v, frame, m, eye, solid, ghost);
-        if (far < 2600 || chosen) label(v.x, v.mode === 'bus' ? 4.6 : 6.4, v.z, short(v.route), v.route.color, chosen);
+        if (far < 2600 || chosen) label(v.x, Math.max(0, v.y) + (v.mode === 'bus' ? 4.6 : 6.4), v.z, short(v.route), v.route.color, chosen);
       }
       if (zoom < 15.2) dot(v.x, 1, v.z, MODE_COLOR[v.mode], (v.mode === 'bus' ? base : v.mode === 'amtrak' ? base * 1.9 + 1.5 : base * 1.35 + 0.6) * (chosen ? 1.5 : 1), 0, 0);
-      if (chosen && zoom > 11 && !this.riding) this.halo(v.x, v.z, zoom, Math.max(v.consist.length * 0.32, 9));
+      if (chosen && zoom > 11 && !this.riding) this.halo(v.x, Math.max(0, v.y), v.z, zoom, Math.max(v.consist.length * 0.32, 9));
     }
 
     for (const a of this.planes.values()) {
       const [lon, lat, alt] = dead(a.data, t);
-      const f = a.slip[0] || a.slip[1] ? Math.exp(-(performance.now() - a.slipAt) / 2500) : 0;
+      const f = a.slip[0] || a.slip[1] ? Math.exp(-Math.max(0, this.wall - a.slipAt) / 2500) : 0;
       a.lon = lon + a.slip[0] * f;
       a.lat = lat + a.slip[1] * f;
       a.alt += (alt - a.alt) * 0.05;
@@ -387,69 +398,81 @@ export class Fleet {
       shown.push(s);
     }
     const q = shown.length;
-    // From above, a bus behind a tower can still be found by its sign. From a seat, walls hide things.
-    (this.labels.material as THREE.Material).depthTest = this.riding === 'cab' || this.riding === 'window';
-
     const g = this.dots.geometry;
     g.setDrawRange(0, n);
     for (const k of ['position', 'color', 'info']) g.getAttribute(k).needsUpdate = true;
     this.labelGeo.instanceCount = q;
-    this.labels.visible = q > 0;
+    this.labels.visible = q > 0 && this.riding !== 'cab' && this.riding !== 'window';
     this.lPos.needsUpdate = this.lCell.needsUpdate = true;
   }
 
-  private halo(x: number, z: number, zoom: number, size: number) {
+  private halo(x: number, y: number, z: number, zoom: number, size: number) {
     this.ring.visible = true;
-    this.ring.position.set(x, 0.08, z);
+    this.ring.position.set(x, y + 0.08, z);
     this.ring.scale.setScalar(Math.max(size, 9 * 2 ** (16 - zoom)));
   }
 
-  /** Places every car of a train on the track by its two trucks, so it bends through curves. */
+  /** Places every car by its two trucks or axles, so it bends through curves and leans into slopes. */
   private train(v: Vehicle, frame: Frame, m: THREE.Matrix4, eye: THREE.Vector3, solid: Instances, ghost: Instances) {
-    let at = v.d + (v.mode === 'bus' ? 0 : v.consist.length / 2);
-    const total = v.cum[v.cum.length - 1];
-    for (const u of v.consist.units) {
-      const mid = at - u.length / 2;
-      at -= u.length;
-      const reach = u.length * 0.36;
-      // Before the first stop and past the last there is no line, so the train sticks out straight.
-      const spot = (d: number) => {
-        const p = this.point(v, d);
-        const over = d < 0 ? d : d > total ? d - total : 0;
-        let x = frame.x(p.lon);
-        let z = frame.z(p.lat);
-        if (over) {
-          const a = v.line[p.i], b = v.line[p.i + 1];
-          const dx = frame.x(b[0]) - frame.x(a[0]), dz = frame.z(b[1]) - frame.z(a[1]);
-          const len = Math.hypot(dx, dz) || 1;
-          x += (dx / len) * over;
-          z += (dz / len) * over;
-        }
-        return [x, z];
-      };
-      const a = spot(mid + reach);
-      const b = spot(mid - reach);
-      let dx = a[0] - b[0];
-      let dz = a[1] - b[1];
-      const len = Math.hypot(dx, dz) || 1;
-      dx /= len;
-      dz /= len;
-      let x = (a[0] + b[0]) / 2;
-      let z = (a[1] + b[1]) / 2;
-      if (v.mode === 'bus') {
-        // Buses keep to the right of the centre line.
-        x += -dz * KERB;
-        z += dx * KERB;
-        v.dx = dx;
-        v.dz = dz;
-      } else if (u === v.consist.units[0]) {
-        v.dx = dx;
-        v.dz = dz;
+    const units = v.consist.units;
+    for (let i = 0; i < units.length; i++) {
+      const p = this.place(v, frame, i);
+      if (i === 0) {
+        v.dx = p.dx;
+        v.dz = p.dz;
       }
-      if (Math.hypot(x - eye.x, z - eye.z) > 5000) continue;
-      const s = u.flip ? -1 : 1;
-      (underground(v, v.lon, v.lat) ? ghost : solid).add(u.model, pose(m, x, 0.06, z, dx * s, 0, dz * s), v.tint);
+      if (Math.hypot(p.x - eye.x, p.z - eye.z) > 5000) continue;
+      const s = units[i].flip ? -1 : 1;
+      pose(m, p.x, p.y, p.z, p.dx * s, p.dy * s, p.dz * s);
+      const pool = p.y < -2 ? ghost : solid;
+      if (this.inside?.id === v.id && this.inside.seat.unit === i) {
+        this.room.makeTranslation(this.inside.seat.at, 0, 0).premultiply(m);
+        solid.add(this.inside.seat.room, this.room, v.tint);
+      } else pool.add(units[i].model, m, v.tint);
     }
+  }
+
+  /** Middle and direction of one car, from its two trucks or axles. */
+  place(v: Vehicle, frame: Frame, index: number): { x: number; y: number; z: number; dx: number; dy: number; dz: number } {
+    // A bus stops with its front door at the pole. A train stops with its middle at the platform.
+    let at = v.d + (v.mode === 'bus' ? 0 : v.consist.length / 2);
+    const units: Unit[] = v.consist.units;
+    for (let i = 0; i < index; i++) at -= units[i].length;
+    const mid = at - units[index].length / 2;
+    const reach = units[index].length * (v.mode === 'bus' ? 0.27 : 0.36);
+    const a = this.onLine(v, frame, mid + reach);
+    const b = this.onLine(v, frame, mid - reach);
+    const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    const len = Math.hypot(dx, dz) || 1;
+    return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 + (v.mode === 'bus' ? 0 : 0.17), z: (a[2] + b[2]) / 2, dx: dx / len, dy: dy / len, dz: dz / len };
+  }
+
+  /** Moves one vehicle to the current moment, ahead of the drawing. */
+  advance(v: Vehicle, frame: Frame) {
+    v.d = this.along(v, this.t);
+    const p = this.point(v, v.d);
+    v.lon = p.lon;
+    v.lat = p.lat;
+    v.y = p.y;
+    const q = this.place(v, frame, 0);
+    v.dx = q.dx;
+    v.dz = q.dz;
+  }
+
+  /** A point on the line in scene space. Before the first stop and past the last there is no line, so it runs on straight. */
+  onLine(v: Vehicle, frame: Frame, d: number, total = v.cum[v.cum.length - 1]): [number, number, number] {
+    const p = this.point(v, d);
+    let x = frame.x(p.lon);
+    let z = frame.z(p.lat);
+    const over = d < 0 ? d : d > total ? d - total : 0;
+    if (over) {
+      const a = v.line[p.i], b = v.line[p.i + 1];
+      const dx = frame.x(b[0]) - frame.x(a[0]), dz = frame.z(b[1]) - frame.z(a[1]);
+      const len = Math.hypot(dx, dz) || 1;
+      x += (dx / len) * over;
+      z += (dz / len) * over;
+    }
+    return [x, p.y, z];
   }
 
   /** The vehicle under a screen point, given the matrix that projects the scene. */
@@ -473,9 +496,9 @@ export class Fleet {
         const n = Math.max(1, Math.round(v.consist.length / 12));
         for (let i = 0; i < n; i++) {
           const s = n === 1 ? 0 : (0.5 - i / (n - 1)) * v.consist.length;
-          test('vehicle', v.id, v.x + v.dx * s, 1.8, v.z + v.dz * s, rail);
+          test('vehicle', v.id, v.x + v.dx * s, v.y + 1.8, v.z + v.dz * s, rail);
         }
-        test('vehicle', v.id, v.x, 5.5, v.z, 0);
+        test('vehicle', v.id, v.x, v.y + 5.5, v.z, 0);
       } else test('vehicle', v.id, v.x, 1, v.z, rail);
     }
     if (!this.hidden.has('plane')) for (const a of this.planes.values()) test('plane', a.id, a.x, a.alt, a.z, 2);
@@ -492,11 +515,6 @@ export function short(r: RouteInfo): string {
   if (/^620$/.test(r.short) && r.mode === 'streetcar') return 'Streetcar';
   if (/^([A-Z]{4,}|RED)$/.test(r.short)) return r.short[0] + r.short.slice(1).toLowerCase();
   return r.short.length > 9 ? r.short.slice(0, 8) : r.short;
-}
-
-/** DART runs in twin tunnels below US 75 between downtown and Mockingbird, past Texas' only subway station. */
-export function underground(v: { mode: Mode; net: Network }, lon: number, lat: number): boolean {
-  return v.mode === 'lightrail' && v.net.agency.id === 'dart' && lat > 32.7945 && lat < 32.8345 && lon > -96.8 && lon < -96.765;
 }
 
 function keyed(k: number[], t: number): number {

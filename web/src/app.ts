@@ -99,6 +99,7 @@ async function load() {
     if (shared) waitFor(shared);
   } catch (e) {
     console.error(e);
+    world.city.stops ??= [];
     set({ problem: 'The transit server is not answering. The map works, but no vehicles can be shown.' });
     setTimeout(() => {
       set({ problem: null, loaded: 0 });
@@ -140,7 +141,7 @@ function paintNetwork() {
     n.shapes.forEach((s, i) => {
       const r = n.routes[n.shapeRoute[i]];
       const color = r.color === '#000000' ? '#c8ccd0' : r.color;
-      lines.push({ type: 'Feature', properties: { mode: r.mode, color }, geometry: { type: 'LineString', coordinates: decodeLine(s) } });
+      lines.push({ type: 'Feature', properties: { mode: r.mode, color }, geometry: { type: 'LineString', coordinates: decodeLine(s, 6) } });
     });
     const byName = new Map<string, StopEntry>();
     n.stops.id.forEach((id, i) => {
@@ -159,6 +160,7 @@ function paintNetwork() {
     });
   });
   world.source('network', lines);
+  world.city.stops = stops.filter((e) => !e.rail).map((e) => e.at);
   world.source(
     'stops',
     stops.map((s) => ({ type: 'Feature', properties: { name: s.name, ids: s.ids.join(','), agency: nets[s.agency].agency.id, rail: s.rail ? 1 : 0 }, geometry: { type: 'Point', coordinates: s.at } })),
@@ -170,7 +172,7 @@ function paintRoads() {
   if (!get().ready) return;
   const on = get().traffic && clock.live;
   world.showTraffic = on;
-  world.source('roads', on ? roads.roads.map((r) => ({ type: 'Feature', properties: { color: speedColor(r.mph) }, geometry: { type: 'LineString', coordinates: decodeLine(r.line) } })) : []);
+  world.source('roads', on ? roads.roads.map((r) => ({ type: 'Feature', properties: { color: speedColor(r.mph) }, geometry: { type: 'LineString', coordinates: decodeLine(r.line, 6) } })) : []);
   world.source('incidents', on ? roads.incidents.map((i) => ({ type: 'Feature', properties: { id: i.id, icon: /construct|work|maint/i.test(i.kind) ? 'works' : 'warning' }, geometry: { type: 'Point', coordinates: [i.lon, i.lat] } })) : []);
 }
 
@@ -187,7 +189,7 @@ function paintFocus() {
     ]);
   } else if (s?.kind === 'route') {
     const n = nets[s.agency];
-    world.source('focus', n.shapes.flatMap((e, i) => (n.shapeRoute[i] === s.route ? [{ type: 'Feature' as const, properties: { color: n.routes[s.route].color }, geometry: { type: 'LineString' as const, coordinates: decodeLine(e) } }] : [])));
+    world.source('focus', n.shapes.flatMap((e, i) => (n.shapeRoute[i] === s.route ? [{ type: 'Feature' as const, properties: { color: n.routes[s.route].color }, geometry: { type: 'LineString' as const, coordinates: decodeLine(e, 6) } }] : [])));
   } else world.source('focus', []);
 }
 
@@ -251,7 +253,7 @@ async function pullTraffic() {
   try {
     roads = await json<TrafficResponse>('/api/traffic');
     world.traffic.set(roads.roads);
-    const jams = roads.roads.filter((r) => r.mph < 40).reduce((s, r) => s + (cumulative(decodeLine(r.line)).at(-1) ?? 0) / 1609, 0);
+    const jams = roads.roads.filter((r) => r.mph < 40).reduce((s, r) => s + (cumulative(decodeLine(r.line, 6)).at(-1) ?? 0) / 1609, 0);
     set({ jams: Math.round(jams), incidents: roads.incidents });
     paintRoads();
   } catch (e) {
@@ -432,7 +434,7 @@ export function showRoute(agency: number, route: number) {
   let box: [number, number, number, number] = [180, 90, -180, -90];
   n.shapes.forEach((s, i) => {
     if (n.shapeRoute[i] !== route) return;
-    for (const [x, y] of decodeLine(s)) box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+    for (const [x, y] of decodeLine(s, 6)) box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
   });
   const wide = innerWidth >= 760;
   world.map.fitBounds(box, { padding: wide ? { top: 60, bottom: 170, left: 320, right: 400 } : { top: 90, bottom: 330, left: 30, right: 30 }, pitch: 30, duration: 1800 });

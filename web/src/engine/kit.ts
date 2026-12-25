@@ -3,7 +3,7 @@ import * as THREE from 'three';
 type V3 = [number, number, number];
 /** A colour, or 'tint' for paint that is chosen per vehicle. */
 export type Paint = string | 'tint';
-export const GLOW = { none: 0, glass: 1, head: 2, tail: 3, sign: 4 } as const;
+export const GLOW = { none: 0, glass: 1, head: 2, tail: 3, sign: 4, green: 5, yellow: 6, red: 7, inside: 8, dial: 9 } as const;
 type Glow = (typeof GLOW)[keyof typeof GLOW];
 
 export interface Coat {

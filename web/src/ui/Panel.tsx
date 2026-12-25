@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { Departure, TripStop } from '../../../shared/types.ts';
 import { getOff, ride, select, shareLink, showStop, stops, world } from '../app.ts';
 import { clock, timeText, zoneText } from '../engine/clock.ts';
-import { short, underground, type Vehicle } from '../engine/fleet.ts';
+import { short, type Vehicle } from '../engine/fleet.ts';
 import { useStore } from '../store.ts';
 import { Icon } from './icons.tsx';
 import { ModelView } from './ModelView.tsx';
@@ -112,7 +112,7 @@ function VehiclePanel({ v }: { v: Vehicle }) {
       <div className="now">
         <div>
           <p className={`state ${state.tone}`}>{state.text}</p>
-          <p className="quiet">{underground(v, v.lon, v.lat) ? 'In the tunnel under US 75' : SOURCE[v.data.src]}</p>
+          <p className="quiet">{v.y < -2 ? 'In a tunnel' : SOURCE[v.data.src]}</p>
           {next && (
             <p className="next">
               Next stop <b>{next.name}</b> {away !== null && (away <= 0 ? 'now' : `in ${away} min`)}

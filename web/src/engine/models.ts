@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { Mode } from '../../../shared/types.ts';
+import { ROOMS } from './interior.ts';
 import { body, GLOW, Kit, trucks, windows, type Coat } from './kit.ts';
 
 const T: Coat = { c: 'tint' };
@@ -375,6 +376,7 @@ export const MODELS = {
   treLoco: () => loco({ c: '#1c3f7c' }, WHITE, { c: '#c9202c' }, WHITE),
   amtrakLoco: () => loco({ c: '#16335f' }, { c: '#c9ced1' }, { c: '#1d4b8f' }, { c: '#16335f' }),
   airliner, smallJet, propeller, helicopter, car, pickup, semi,
+  ...ROOMS,
 };
 export type ModelName = keyof typeof MODELS;
 const cache = new Map<ModelName, THREE.BufferGeometry>();
@@ -391,8 +393,20 @@ export interface Unit {
   flip?: boolean;
 }
 
+/** A place to sit: which car, the inside of it, and where the eyes are in that car's own axes. */
+export interface Seat {
+  unit: number;
+  room: ModelName;
+  /** Middle of the room along the car, for cars drawn as one model with several sections. */
+  at: number;
+  eye: [number, number, number];
+}
+
 export interface Consist {
   units: Unit[];
+  /** The driver's place and a window seat on the right. */
+  cab: Seat;
+  seat: Seat;
   tint: string;
   length: number;
   /** What rolls on this line, for the detail panel. */
@@ -400,7 +414,8 @@ export interface Consist {
 }
 
 const u = (model: ModelName, length: number, flip = false): Unit => ({ model, length, flip });
-const consist = (units: Unit[], tint: string, name: string, facts: [string, string][], note?: string): Consist => ({ units, tint, length: units.reduce((s, x) => s + x.length, 0), about: { name, facts, note } });
+const place = (room: ModelName, eye: Seat['eye'], unit = 0, at = 0): Seat => ({ unit, room, at, eye });
+const consist = (units: Unit[], [cab, seat]: [Seat, Seat], tint: string, name: string, facts: [string, string][], note?: string): Consist => ({ units, cab, seat, tint, length: units.reduce((s, x) => s + x.length, 0), about: { name, facts, note } });
 
 const BUS_TINT: Record<string, string> = {
   capmetro: '#1c63b7', via: '#c5282f', dart: '#f2c21c', metro: '#c8202f', trinity: '#2f8f5b', sunmetro: '#e2711d', laredo: '#2558a8', lubbock: '#a3202c',
@@ -412,19 +427,19 @@ export function consistFor(agency: string, short: string, mode: Mode): Consist {
   if (mode === 'amtrak') {
     const heartland = /heartland/i.test(short);
     const coaches = heartland ? 3 : 7;
-    return consist([u('amtrakLoco', 21), ...Array.from({ length: coaches }, () => u('superliner', 26.4))], '#1d4b8f', 'Amtrak Superliner train', [['Coach height', '16 ft 2 in'], ['Coach length', '85 ft'], ['Top speed', '100 mph'], ['Decks', 'Two']], 'Two-deck cars built for long distances in the West.');
+    return consist([u('amtrakLoco', 21), ...Array.from({ length: coaches }, () => u('superliner', 26.4))], [place('locoRoom', [7.75, 3.12, -0.75]), place('superlinerRoom', [2.55, 3.62, 1.02], 2)], '#1d4b8f', 'Amtrak Superliner train', [['Coach height', '16 ft 2 in'], ['Coach length', '85 ft'], ['Top speed', '100 mph'], ['Decks', 'Two']], 'Two-deck cars built for long distances in the West.');
   }
-  if (mode === 'lightrail' && agency === 'metro') return consist([u('houstonCar', 29.6)], short === '700' ? '#d5202b' : short === '800' ? '#3e7e00' : '#5a2a91', 'METRORail light rail', [['Built by', 'Siemens, CAF'], ['Length', '96 ft'], ['Power', '750 V overhead'], ['Opened', '2004']], 'The Red Line runs in the street through downtown and the Medical Center.');
-  if (mode === 'lightrail') return consist([u('dartCar', 38.8), u('dartCar', 38.8, true)], '#ffc81f', 'DART light rail, two cars', [['Built by', 'Kinki Sharyo'], ['Length', '124 ft a car'], ['Top speed', '65 mph'], ['Opened', '1996']], 'High-floor cars from the nineties, lengthened with a low middle section.');
-  if (mode === 'streetcar' && /620|dallas/i.test(short)) return consist([u('modernStreetcar', 20.4)], '#1f4fa3', 'Dallas Streetcar', [['Built by', 'Brookville'], ['Length', '66 ft'], ['Power', 'Wire and battery'], ['Opened', '2015']], 'Drops its pantograph and crosses the Houston Street Viaduct on battery power.');
-  if (mode === 'streetcar') return consist([u('trolley', 13.4)], '#1f5b3a', 'McKinney Avenue trolley', [['Fare', 'Free'], ['Oldest car', '1909'], ['Power', '600 V overhead'], ['Line opened', '1989']], 'Restored antique streetcars. Each car looks different.');
-  if (mode === 'commuter' && agency === 'capmetro') return consist([u('stadlerCab', 20), u('stadlerPower', 6.6), u('stadlerCab', 20, true)], '#c8202f', 'CapMetro Rail', [['Built by', 'Stadler, GTW 2/6'], ['Power', 'Diesel-electric'], ['Line', '32 miles'], ['Opened', '2010']], 'The engine sits in the short module in the middle.');
-  if (mode === 'commuter' && /tre/i.test(short) && !/tex/i.test(short)) return consist([u('treLoco', 20.9), u('bilevel', 26), u('bilevel', 26), u('bilevel', 26)], '#1c3f7c', 'Trinity Railway Express', [['Coaches', 'Bombardier BiLevel'], ['Power', 'Diesel'], ['Links', 'Dallas and Fort Worth'], ['Opened', '1996']], 'Runs push-pull: the engine stays at the same end both ways.');
+  if (mode === 'lightrail' && agency === 'metro') return consist([u('houstonCar', 29.6)], [place('houstonRoom', [3, 1.98, -0.25], 0, 9.4), place('houstonRoom', [-3.4, 1.86, 0.84], 0, 9.4)], short === '700' ? '#d5202b' : short === '800' ? '#3e7e00' : '#5a2a91', 'METRORail light rail', [['Built by', 'Siemens, CAF'], ['Length', '96 ft'], ['Power', '750 V overhead'], ['Opened', '2004']], 'The Red Line runs in the street through downtown and the Medical Center.');
+  if (mode === 'lightrail') return consist([u('dartCar', 38.8), u('dartCar', 38.8, true)], [place('dartRoom', [4.6, 2.4, -0.3], 0, 12.6), place('dartRoom', [0.35, 2.3, 0.86], 0, 12.6)], '#ffc81f', 'DART light rail, two cars', [['Built by', 'Kinki Sharyo'], ['Length', '124 ft a car'], ['Top speed', '65 mph'], ['Opened', '1996']], 'High-floor cars from the nineties, lengthened with a low middle section.');
+  if (mode === 'streetcar' && /620|dallas/i.test(short)) return consist([u('modernStreetcar', 20.4)], [place('tramRoom', [1.3, 1.98, -0.25], 0, 6.6), place('tramRoom', [-1.7, 1.86, 0.78], 0, 6.6)], '#1f4fa3', 'Dallas Streetcar', [['Built by', 'Brookville'], ['Length', '66 ft'], ['Power', 'Wire and battery'], ['Opened', '2015']], 'Drops its pantograph and crosses the Houston Street Viaduct on battery power.');
+  if (mode === 'streetcar') return consist([u('trolley', 13.4)], [place('trolleyRoom', [5.2, 2.5, -0.2]), place('trolleyRoom', [0.1, 2.28, 0.78])], '#1f5b3a', 'McKinney Avenue trolley', [['Fare', 'Free'], ['Oldest car', '1909'], ['Power', '600 V overhead'], ['Line opened', '1989']], 'Restored antique streetcars. Each car looks different.');
+  if (mode === 'commuter' && agency === 'capmetro') return consist([u('stadlerCab', 20), u('stadlerPower', 6.6), u('stadlerCab', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], '#c8202f', 'CapMetro Rail', [['Built by', 'Stadler, GTW 2/6'], ['Power', 'Diesel-electric'], ['Line', '32 miles'], ['Opened', '2010']], 'The engine sits in the short module in the middle.');
+  if (mode === 'commuter' && /tre/i.test(short) && !/tex/i.test(short)) return consist([u('treLoco', 20.9), u('bilevel', 26), u('bilevel', 26), u('bilevel', 26)], [place('locoRoom', [7.75, 3.12, -0.75]), place('bilevelRoom', [2.6, 3.32, 1], 2)], '#1c3f7c', 'Trinity Railway Express', [['Coaches', 'Bombardier BiLevel'], ['Power', 'Diesel'], ['Links', 'Dallas and Fort Worth'], ['Opened', '1996']], 'Runs push-pull: the engine stays at the same end both ways.');
   if (mode === 'commuter') {
     const silver = !/tex/i.test(short);
-    return consist([u('stadlerCab', 20), u('stadlerCoach', 17), u('stadlerPower', 6.6), u('stadlerCoach', 17), u('stadlerCab', 20, true)], silver ? '#9aa4ad' : '#1d5fae', silver ? 'DART Silver Line' : 'TEXRail', [['Built by', 'Stadler, FLIRT'], ['Power', 'Diesel-electric'], ['Links', silver ? 'Plano and DFW Airport' : 'Fort Worth and DFW Airport'], ['Opened', silver ? '2025' : '2019']]);
+    return consist([u('stadlerCab', 20), u('stadlerCoach', 17), u('stadlerPower', 6.6), u('stadlerCoach', 17), u('stadlerCab', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], silver ? '#9aa4ad' : '#1d5fae', silver ? 'DART Silver Line' : 'TEXRail', [['Built by', 'Stadler, FLIRT'], ['Power', 'Diesel-electric'], ['Links', silver ? 'Plano and DFW Airport' : 'Fort Worth and DFW Airport'], ['Opened', silver ? '2025' : '2019']]);
   }
-  return consist([u('bus', 12.2)], BUS_TINT[agency] ?? '#2f46b8', 'City bus', [['Length', '40 ft'], ['Bike rack', 'On the front']], 'Drawn as a standard 40-foot bus.');
+  return consist([u('bus', 12.2)], [place('busRoom', [4.72, 1.86, -0.62]), place('busRoom', [1.3, 1.62, 0.82])], BUS_TINT[agency] ?? '#2f46b8', 'City bus', [['Length', '40 ft'], ['Bike rack', 'On the front']], 'Drawn as a standard 40-foot bus.');
 }
 
 const AIRLINE: Record<string, string> = {

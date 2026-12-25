@@ -5,12 +5,14 @@ import texas from '../../../shared/texas.json';
 import type { LngLat as Point } from '../../../shared/geo.ts';
 import { City } from './city.ts';
 import { clock } from './clock.ts';
-import { Fleet, KERB, type Aircraft, type Pick, type Vehicle } from './fleet.ts';
+import { Fleet, type Aircraft, type Pick, type Vehicle } from './fleet.ts';
 import { Frame, latOf, lonOf, offset } from './frame.ts';
-import { Instances } from './instances.ts';
+import { Instances, pose } from './instances.ts';
+import type { Seat } from './models.ts';
 import { Landmarks, LANDMARKS } from './landmarks.ts';
-import { Lights, shared, skyPass } from './light.ts';
-import { buildStyle, paintGround } from './style.ts';
+import { CYCLE } from '../../../shared/roads.ts';
+import { Lights, shared, skyPass, turfMaterial } from './light.ts';
+import { buildStyle, paintGround, roadsOnMap } from './style.ts';
 import { lightFor, type LightMode } from './sun.ts';
 import { Traffic } from './traffic.ts';
 
@@ -58,6 +60,9 @@ export class World {
   private solid = new Instances(420);
   private ghost = new Instances(16, true);
   private floor: THREE.Mesh;
+  private turf: THREE.Mesh;
+  /** Whether the map still paints its own flat roads. */
+  private painting = true;
   private eye = new THREE.Vector3();
   private project = new THREE.Matrix4();
   private painted = NaN;
@@ -87,7 +92,10 @@ export class World {
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.4, depthWrite: false }));
     this.floor.receiveShadow = true;
     this.floor.renderOrder = -4;
-    this.scene.add(this.sky, this.floor, this.city.group, this.solid.group, this.ghost.group, this.fleet.group, this.landmarks.group);
+    this.turf = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), turfMaterial());
+    this.turf.renderOrder = -6;
+    this.turf.frustumCulled = false;
+    this.scene.add(this.sky, this.turf, this.floor, this.city.group, this.solid.group, this.ghost.group, this.fleet.group, this.landmarks.group);
     this.city.clear = LANDMARKS.map((l) => [l.at[0], l.at[1], l.clear]);
     this.camera.matrixAutoUpdate = false;
     this.camera.matrixWorldAutoUpdate = false;
@@ -208,7 +216,7 @@ export class World {
     const cam = this.camera;
     cam.matrixWorld.makeBasis(x, y, f.clone().negate()).setPosition(this.eye);
     cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
-    const near = Math.max(0.4, this.eye.y * 0.04);
+    const near = this.fleet.inside ? 0.12 : Math.max(0.4, this.eye.y * 0.04);
     const far = Math.max(60_000, this.eye.y * 12);
     cam.projectionMatrix.set(fx, 0, -ox, 0, 0, fy, -oy, 0, 0, 0, -(far + near) / (far - near), (-2 * far * near) / (far - near), 0, 0, -1, 0);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
@@ -222,6 +230,10 @@ export class World {
     const c = this.map.getCenter();
     const zoom = this.map.getZoom();
     this.frame.set(c.lng, c.lat);
+    if (!this.ride?.ready) {
+      this.fleet.t = clock.now();
+      this.fleet.wall = now;
+    }
     this.aim(args.defaultProjectionData.mainMatrix as unknown as number[]);
     this.tune(dt, zoom);
 
@@ -235,6 +247,8 @@ export class World {
     const canvas = this.map.getCanvas();
     const dpr = canvas.width / canvas.clientWidth;
     shared.uTime.value = (now / 1000) % 3600;
+    shared.uClock.value = clock.now() % CYCLE;
+    this.city.halo.uniforms.uSize.value = this.camera.projectionMatrix.elements[5] * canvas.height * 0.5;
     shared.uHaze.value = 1 / Math.max(9000, this.eye.y * 6);
     if (!this.anchor || Math.hypot(this.frame.x(this.anchor[0]), this.frame.z(this.anchor[1])) > 40_000) this.anchor = [c.lng, c.lat];
     shared.uShift.value.set(-this.frame.x(this.anchor[0]), -this.frame.z(this.anchor[1]));
@@ -251,6 +265,14 @@ export class World {
     const focus = { x: from.x + (look.x / flat) * lean, z: from.z + (look.z / flat) * lean };
     this.city.update(this.frame, focus, zoom);
 
+    this.turf.visible = zoom > 14.4;
+    this.turf.position.set(this.eye.x, 0, this.eye.z);
+    const painting = !(zoom > 14.8 && this.city.ready(this.frame));
+    if (painting !== this.painting) {
+      this.painting = painting;
+      queueMicrotask(() => roadsOnMap(this.map, painting));
+    }
+
     this.solid.begin();
     this.ghost.begin();
     this.fleet.uniforms.uPixel.value = dpr;
@@ -262,7 +284,7 @@ export class World {
     this.ghost.end();
     this.landmarks.update(this.frame, zoom, dpr, this.sun.altitude);
 
-    this.shadows(focus, zoom);
+    this.shadows(look, zoom, seat && { x: this.frame.x(seat.lon), z: this.frame.z(seat.lat) });
     this.sky.visible = zoom > 9;
     const u = (this.sky.material as THREE.ShaderMaterial).uniforms;
     u.uInverse.value.copy(this.project).invert();
@@ -273,29 +295,38 @@ export class World {
     r.resetState();
     r.setViewport(0, 0, canvas.width, canvas.height);
     gl.clearDepth(1);
+    // MapLibre squeezes depth for its own layers. Left like that, everything would stand in its own shadow.
+    gl.depthRange(0, 1);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     r.render(this.scene, this.camera);
     r.resetState();
 
     this.cb.onFrame(dt);
-    if (this.ride) queueMicrotask(() => this.follow());
+    if (this.ride) {
+      const t = clock.now();
+      queueMicrotask(() => this.follow(t));
+    }
     this.map.triggerRepaint();
   }
 
-  private shadows(focus: { x: number; z: number }, zoom: number) {
+  private shadows(look: THREE.Vector3, zoom: number, seat: { x: number; z: number } | null) {
     const on = zoom > 14.4 && this.city.quality > 0.5;
     this.lights.sun.castShadow = on;
     this.floor.visible = on;
     if (!on) return;
-    const span = Math.min(1100, Math.max(170, 300 * 2 ** (16.4 - zoom)));
+    const span = this.ride?.ready ? (seat ? 130 : 180) : Math.min(1100, Math.max(170, 300 * 2 ** (16.4 - zoom)));
+    // Around the vehicle on a ride. Otherwise around the middle of the view, but never so far off that the foreground has none.
+    const flat = Math.hypot(look.x, look.z) || 1;
+    const ahead = Math.min(span * 0.85, Math.hypot(this.eye.x, this.eye.z));
+    const focus = seat ?? { x: this.eye.x + (look.x / flat) * ahead, z: this.eye.z + (look.z / flat) * ahead };
     const sh = this.lights.sun.shadow;
     // Move in whole steps of real ground, otherwise shadow edges crawl as the camera glides.
     const step = (span * 2) / 32;
     const ax = shared.uShift.value.x;
     const az = shared.uShift.value.y;
-    const x = Math.round((focus.x * 0.6 + ax) / step) * step - ax;
-    const z = Math.round((focus.z * 0.6 + az) / step) * step - az;
+    const x = Math.round((focus.x + ax) / step) * step - ax;
+    const z = Math.round((focus.z + az) / step) * step - az;
     this.lights.sun.target.position.set(x, 0, z);
     this.lights.sun.position.set(x, 0, z).addScaledVector(this.lights.dir, 1600);
     this.lights.sun.target.updateMatrixWorld();
@@ -343,8 +374,8 @@ export class World {
       const v = this.fleet.vehicles.get(p.id);
       if (!v || (!v.lon && !v.lat)) return null;
       const heading = ((Math.atan2(v.dx, -v.dz) * 180) / Math.PI + 360) % 360;
-      const [lon, lat] = v.mode === 'bus' ? offset(offset([v.lon, v.lat], heading + 90, KERB), heading + 180, v.consist.length / 2) : [v.lon, v.lat];
-      return { lon, lat, alt: 0, heading, size: v.consist.length, v };
+      const mid = v.mode === 'bus' ? this.fleet.point(v, v.d - v.consist.length / 2) : { lon: v.lon, lat: v.lat, y: v.y };
+      return { lon: mid.lon, lat: mid.lat, alt: mid.y, heading, size: v.consist.length, v };
     }
     const a = this.fleet.planes.get(p.id);
     return a ? { lon: a.lon, lat: a.lat, alt: a.alt, heading: a.data.track, size: a.model.span * a.scale, a } : null;
@@ -383,7 +414,7 @@ export class World {
     const v = this.ride?.view;
     const show = (id: string, on: boolean) => this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     show('road-name', !v);
-    for (const id of ['line', 'line-case', 'focus-stops']) show(id, v !== 'cab' && v !== 'window');
+    for (const id of ['line', 'line-case', 'focus-stops', 'station-name', 'suburb-name', 'water-name', 'incidents']) show(id, v !== 'cab' && v !== 'window');
   }
 
   /** Flies somewhere in a time that suits the distance. MapLibre's own limit on duration skips the flight instead of hurrying it. */
@@ -411,6 +442,8 @@ export class World {
   stopRide() {
     if (!this.ride) return;
     this.ride = null;
+    this.fleet.inside = null;
+    this.map.setVerticalFieldOfView(36.87);
     this.dress();
     const c = this.map.getCenter();
     this.map.setCenterClampedToGround(true);
@@ -429,9 +462,14 @@ export class World {
     return { eye: at(this.eye.x, this.eye.z), eyeAlt: this.eye.y, aim: at(this.eye.x + look.x * d, this.eye.z + look.z * d), aimAlt: this.eye.y + look.y * d };
   }
 
-  private follow() {
+  private follow(t0: number) {
     const r = this.ride;
     if (!r?.ready || !this.map.style) return;
+    // This moment is what the next frame draws, for the camera and for everything that moves.
+    this.fleet.t = t0;
+    this.fleet.wall = performance.now();
+    const v = r.pick.kind === 'vehicle' ? this.fleet.vehicles.get(r.pick.id) : undefined;
+    if (v) this.fleet.advance(v, this.frame);
     const at = this.locate(r.pick);
     if (!at) return this.stopRide();
     r.heading += angle(r.heading, at.heading) * 0.045;
@@ -443,14 +481,39 @@ export class World {
       const mp = (a: Point, b: Point): Point => [mix(a[0], b[0]), mix(a[1], b[1])];
       Object.assign(shot, { eye: mp(r.from.eye, shot.eye), aim: mp(r.from.aim, shot.aim), eyeAlt: mix(r.from.eyeAlt, shot.eyeAlt), aimAlt: mix(r.from.aimAlt, shot.aimAlt) });
     }
+    // Step inside once the camera has arrived there.
+    const seat = v && (r.view === 'cab' || r.view === 'window') ? (r.view === 'cab' ? v.consist.cab : v.consist.seat) : null;
+    this.fleet.inside = seat && v && t > 0.93 ? { id: v.id, seat } : null;
+    this.lens(seat ? 58 : r.view === 'chase' ? 44 : 37);
     const o = this.map.calculateCameraOptionsFromTo(new LngLat(...shot.eye), shot.eyeAlt, new LngLat(...shot.aim), shot.aimAlt);
-    this.map.jumpTo({ ...o, pitch: Math.min(85, o.pitch ?? 60), padding: aside() });
+    this.map.jumpTo({ ...o, pitch: Math.min(85, o.pitch ?? 60), padding: this.fleet.inside ? { top: 0, bottom: 0, left: 0, right: 0 } : aside() });
+  }
+
+  /** The wider view people have from inside than through a map. */
+  private lens(degrees: number) {
+    const now = this.map.getVerticalFieldOfView();
+    if (Math.abs(now - degrees) > 0.05) this.map.setVerticalFieldOfView(Math.abs(now - degrees) < 0.6 ? degrees : now + (degrees - now) * 0.12);
+  }
+
+  /** From a seat inside: the eye is fixed to the car, and looks along it unless the rider turns their head. */
+  private inside(r: NonNullable<World['ride']>, v: Vehicle, seat: Seat): Shot {
+    const p = this.fleet.place(v, this.frame, seat.unit);
+    const m = pose(new THREE.Matrix4(), p.x, p.y, p.z, p.dx, p.dy, p.dz);
+    const eye = new THREE.Vector3(seat.at + seat.eye[0], seat.eye[1], seat.eye[2]).applyMatrix4(m);
+    const cab = r.view === 'cab';
+    const yaw = ((cab ? r.yaw : r.yaw + 58) * Math.PI) / 180;
+    const drop = Math.tan(((cab ? 5.5 : 7) - r.tilt * 0.6) * (Math.PI / 180));
+    const far = new THREE.Vector3(Math.cos(yaw) * 20, -20 * Math.max(0.088, drop), Math.sin(yaw) * 20).transformDirection(m).multiplyScalar(20);
+    const f = this.frame;
+    const at = (x: number, z: number): Point => [lonOf(f.mx + x / f.scale), latOf(f.my + z / f.scale)];
+    return { eye: at(eye.x, eye.z), eyeAlt: eye.y, aim: at(eye.x + far.x, eye.z + far.z), aimAlt: eye.y + far.y };
   }
 
   private shot(r: NonNullable<World['ride']>, at: NonNullable<ReturnType<World['locate']>>): Shot {
     const p: Point = [at.lon, at.lat];
     const h = r.heading + r.yaw;
     const bus = at.v?.mode === 'bus';
+    if (at.v && (r.view === 'cab' || r.view === 'window')) return this.inside(r, at.v, r.view === 'cab' ? at.v.consist.cab : at.v.consist.seat);
     if (r.view === 'cab') {
       const nose = at.a ? at.size * 0.55 + 3 : at.size / 2 + 1.2;
       const y = at.alt + (at.a ? 4.5 : bus ? 2.3 : 3);
