@@ -1,4 +1,6 @@
-import type { LngLat } from '../../../shared/geo.ts';
+import { mercX, mercY, type LngLat } from '../../../shared/geo.ts';
+
+export { mercX, mercY };
 
 const CIRC = 40075016.686;
 
@@ -27,8 +29,6 @@ export class Frame {
   }
 }
 
-export const mercX = (lon: number) => (lon + 180) / 360;
-export const mercY = (lat: number) => 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI);
 export const lonOf = (x: number) => x * 360 - 180;
 export const latOf = (y: number) => (Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) * 360) / Math.PI - 90;
 

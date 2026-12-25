@@ -5,6 +5,8 @@
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import earcut from 'earcut';
 import { PbfReader } from 'pbf';
+import { FLAG, KLASS, ROAD_UNITS, type RoadTile, type TileEdge } from '../../../shared/roads.ts';
+import { pave, type Streets } from './streets.ts';
 
 export interface CityTile {
   key: string;
@@ -16,18 +18,18 @@ export interface CityTile {
   index: Uint32Array;
   water: Float32Array;
   waterIndex: Uint32Array;
-  /** Bridge decks and parapets over water, as plain triangles with a colour per corner. */
-  deck: Float32Array;
-  deckColor: Uint8Array;
+  streets: Streets;
   /** x, z, scale, seed for each tree, in random order so that a prefix is an even thinning. */
   trees: Float32Array;
-  /** x, z of each street lamp. */
-  lamps: Float32Array;
 }
 
 export interface CityRequest {
   key: string;
   url: string;
+  /** Streets from our own server. Null there means the area is outside the network. */
+  streets: string;
+  /** Bus stops in tile metres. */
+  stops: [number, number][];
   /** Metres across the tile at its own latitude. */
   size: number;
   lon: number;
@@ -171,58 +173,41 @@ function polygons(rings: Pt[][]): Pt[][][] {
   return out;
 }
 
-const WIDTH: Record<string, number> = { motorway: 11, trunk: 9, primary: 9, secondary: 8, tertiary: 7.5, minor: 5.5, service: 3.5, track: 2.5, rail: 3, transit: 4, path: 1.5 };
+const FALLBACK: Record<string, [number, number, number, number]> = {
+  // class, lanes one way, lanes both ways, width beyond the lanes
+  motorway: [KLASS.motorway, 3, 4, 4], trunk: [KLASS.trunk, 2, 4, 3], primary: [KLASS.primary, 2, 4, 1], secondary: [KLASS.secondary, 2, 4, 1], tertiary: [KLASS.tertiary, 1, 2, 1],
+  minor: [KLASS.street, 1, 2, 2.5], service: [KLASS.service, 1, 2, 0], track: [KLASS.service, 1, 1, 0], rail: [KLASS.rail, 1, 1, 0], transit: [KLASS.light, 1, 1, 0],
+};
 
-/** The map paints roads flat on the ground, so water would hide them. This lays a deck wherever one crosses it. */
-function bridge(line: Pt[], half: number, rail: boolean, wet: Mask, out: number[], colors: number[]) {
-  const paint = (c: number[], n: number) => {
-    for (let i = 0; i < n; i++) colors.push(c[0], c[1], c[2], 255);
-  };
-  const road = rail ? [128, 120, 110] : [118, 120, 124];
-  const wall = [205, 200, 188];
-  for (let k = 0; k < line.length - 1; k++) {
-    const a = line[k];
-    const b = line[k + 1];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 0.1) continue;
-    const ux = (b.x - a.x) / len;
-    const uy = (b.y - a.y) / len;
-    const over = (d: number) => {
-      const x = a.x + ux * d;
-      const y = a.y + uy * d;
-      return x >= 0 && y >= 0 && x < wet.n * CELL - CELL && y < wet.n * CELL - CELL && wet.get(x, y) === 1;
-    };
-    const steps = Math.max(1, Math.ceil(len / 6));
-    for (let i = 0; i < steps; ) {
-      if (!over(((i + 0.5) * len) / steps)) {
-        i++;
-        continue;
+/** Away from any transit there is no street network on the server. The roads of the map have to do: flat, and without junctions. */
+function fromMap(l: VectorTileLayer | undefined): RoadTile {
+  const e: TileEdge[] = [];
+  for (let i = 0; i < (l?.length ?? 0); i++) {
+    const f = l!.feature(i);
+    const kind = FALLBACK[String(f.properties.class)];
+    if (!kind || f.type !== 2 || f.properties.brunnel === 'tunnel') continue;
+    const oneway = f.properties.oneway === 1;
+    const ramp = f.properties.ramp === 1;
+    const n = ramp ? 1 : kind[oneway ? 1 : 2];
+    const rail = kind[0] >= KLASS.rail;
+    const flags = (oneway ? FLAG.oneway : 0) | (f.properties.class === 'track' ? FLAG.dirt : 0);
+    const s = ROAD_UNITS / l!.extent;
+    for (const r of f.loadGeometry() as unknown as Pt[][]) {
+      const pts: number[] = [];
+      let x = 0, y = 0;
+      for (const p of r) {
+        pts.push(p.x * s - x, p.y * s - y, 0);
+        x = p.x * s;
+        y = p.y * s;
       }
-      let j = i + 1;
-      while (j < steps && over(((j + 0.5) * len) / steps)) j++;
-      // Reach a little onto the bank, and overlap at bends.
-      const from = (i * len) / steps - 1.5;
-      const to = (j * len) / steps + 1.5;
-      i = j;
-      const at = (d: number, s: number, y: number) => [a.x + ux * d - uy * s, y, a.y + uy * d + ux * s];
-      const quad = (p: number[], q: number[], r: number[], t: number[], c: number[]) => {
-        out.push(...p, ...q, ...r, ...p, ...r, ...t);
-        paint(c, 6);
-      };
-      quad(at(from, -half, 0.05), at(from, half, 0.05), at(to, half, 0.05), at(to, -half, 0.05), road);
-      for (const s of [-1, 1]) {
-        const x0 = s * half;
-        const x1 = s * (half + 0.4);
-        quad(at(from, x0, 0), at(from, x0, 0.8), at(to, x0, 0.8), at(to, x0, 0), wall);
-        quad(at(from, x0, 0.8), at(from, x1, 0.8), at(to, x1, 0.8), at(to, x0, 0.8), wall);
-        quad(at(from, x1, 0.8), at(from, x1, -0.4), at(to, x1, -0.4), at(to, x1, 0.8), wall);
-      }
+      if (r.length > 1) e.push([ramp ? KLASS.ramp : kind[0], flags, oneway || rail ? n : Math.ceil(n / 2), oneway || rail ? 0 : Math.floor(n / 2), 0, rail ? 220 : (n * 3.4 + kind[3]) * 50, 340, 0, 0, 0, 0, 0, pts]);
     }
   }
+  return { e, j: [], urban: 0 };
 }
 
 async function build(req: CityRequest): Promise<CityTile> {
-  const res = await fetch(req.url);
+  const [res, own] = await Promise.all([fetch(req.url), fetch(req.streets).then((r) => (r.ok ? (r.json() as Promise<RoadTile | null>) : null)).catch(() => null)]);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const tile = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())));
   const rand = rng(Math.round(req.lon * 1e4) * 7919 + Math.round(req.lat * 1e4));
@@ -352,14 +337,12 @@ async function build(req: CityRequest): Promise<CityTile> {
 
   const water: number[] = [];
   const waterIndex: number[] = [];
-  const wet = new Mask(size);
   const wl = tile.layers.water;
   for (let i = 0; i < (wl?.length ?? 0); i++) {
     const { props, rings } = geometry(wl, i);
     if (props.brunnel === 'tunnel' || props.intermittent === 1) continue;
     for (const poly of polygons(rings)) {
       taken.polygon(poly, 2);
-      wet.polygon(poly, 0);
       const flat: number[] = [];
       const holes: number[] = [];
       poly.forEach((r, k) => {
@@ -374,42 +357,12 @@ async function build(req: CityRequest): Promise<CityTile> {
   }
 
   // Roads come first so that no tree stands in one, then trees along the quiet streets and in the woods.
-  const roads = tile.layers.transportation;
-  const streets: Pt[][] = [];
-  const lamps: number[] = [];
-  const deck: number[] = [];
-  const deckColor: number[] = [];
-  for (let i = 0; i < (roads?.length ?? 0); i++) {
-    const { props, rings, type } = geometry(roads, i);
-    const w = WIDTH[String(props.class)] ?? 4;
-    if (type !== 2) continue;
-    for (const line of rings) {
-      if (props.brunnel !== 'tunnel' && props.brunnel !== 'ford' && props.class !== 'ferry') bridge(line, w * 0.75, /rail|transit/.test(String(props.class)), wet, deck, deckColor);
-      for (let k = 0; k < line.length - 1; k++) {
-        const len = Math.hypot(line[k + 1].x - line[k].x, line[k + 1].y - line[k].y);
-        for (let d = 0; d <= len; d += 4) {
-          const f = len ? d / len : 0;
-          taken.disc(line[k].x + (line[k + 1].x - line[k].x) * f, line[k].y + (line[k + 1].y - line[k].y) * f, Math.max(0.1, w - 2));
-        }
-      }
-      if (props.class === 'minor' || props.class === 'tertiary') streets.push(line);
-      if (/^(minor|tertiary|secondary|primary|trunk|motorway)$/.test(String(props.class)) && lamps.length < 6000) {
-        const pitch = props.class === 'minor' ? 62 : 44;
-        let next = pitch / 2;
-        for (let k = 0; k < line.length - 1; k++) {
-          const dx = line[k + 1].x - line[k].x;
-          const dy = line[k + 1].y - line[k].y;
-          const len = Math.hypot(dx, dy);
-          while (next < len) {
-            const side = (w * 0.75 * (Math.floor(lamps.length / 2) % 2 ? 1 : -1)) / len;
-            const x = line[k].x + (dx * next) / len - dy * side;
-            const y = line[k].y + (dy * next) / len + dx * side;
-            if (inside({ x, y })) lamps.push(x, y);
-            next += pitch;
-          }
-          next -= len;
-        }
-      }
+  const { streets, lines } = pave(own ?? fromMap(tile.layers.transportation), size, req.stops);
+  for (const l of lines) {
+    for (let k = 1; k < l.p.length; k++) {
+      const a = l.p[k - 1], b = l.p[k];
+      const len = l.cum[k] - l.cum[k - 1];
+      for (let d = 0; d <= len; d += 3) taken.disc(a.x + ((b.x - a.x) * d) / (len || 1), a.z + ((b.z - a.z) * d) / (len || 1), l.hw + 0.8);
     }
   }
   const aero = tile.layers.aeroway;
@@ -430,17 +383,16 @@ async function build(req: CityRequest): Promise<CityTile> {
     if (req.clear.some(([cx, cy, r]) => Math.hypot(x - cx, y - cy) < r)) return;
     trees.push([x, y, s, rand()]);
   };
-  for (const line of streets) {
-    let next = rand() * 16;
-    for (let k = 0; k < line.length - 1; k++) {
-      const dx = line[k + 1].x - line[k].x;
-      const dy = line[k + 1].y - line[k].y;
-      const len = Math.hypot(dx, dy);
+  for (const l of lines) {
+    if (l.k !== KLASS.street && l.k !== KLASS.tertiary && l.k !== KLASS.secondary) continue;
+    let next = rand() * 14;
+    for (let k = 1; k < l.p.length; k++) {
+      const a = l.p[k - 1], b = l.p[k];
+      const len = l.cum[k] - l.cum[k - 1];
       while (next < len) {
-        const side = rand() < 0.5 ? -1 : 1;
-        const off = side * (8.5 + rand() * 9);
-        if (rand() < green * 0.85) plant(line[k].x + (dx * next) / len - (dy * off) / len, line[k].y + (dy * next) / len + (dx * off) / len, 0.65 + rand() * 0.6);
-        next += 9 + rand() * 12;
+        const off = (rand() < 0.5 ? -1 : 1) * (l.hw + 4.6 + rand() * 9);
+        if (rand() < green * (l.k === KLASS.street ? 0.9 : 0.55)) plant(a.x + ((b.x - a.x) * next) / len + l.n[k][0] * off, a.z + ((b.z - a.z) * next) / len + l.n[k][1] * off, 0.65 + rand() * 0.6);
+        next += 8 + rand() * 11;
       }
       next -= len;
     }
@@ -483,17 +435,18 @@ async function build(req: CityRequest): Promise<CityTile> {
     index: new Uint32Array(mesh.index),
     water: new Float32Array(water),
     waterIndex: new Uint32Array(waterIndex),
-    deck: new Float32Array(deck),
-    deckColor: new Uint8Array(deckColor),
+    streets,
     trees: new Float32Array(trees.slice(0, 5000).flat()),
-    lamps: new Float32Array(lamps),
   };
 }
 
 self.onmessage = async (e: MessageEvent<CityRequest>) => {
   try {
     const t = await build(e.data);
-    self.postMessage(t, { transfer: [t.position.buffer, t.normal.buffer, t.color.buffer, t.facade.buffer, t.index.buffer, t.water.buffer, t.waterIndex.buffer, t.deck.buffer, t.deckColor.buffer, t.trees.buffer, t.lamps.buffer] as Transferable[] });
+    const { flat, high, solid, lamps, signals, signs, poles } = t.streets;
+    const parts = [t.position, t.normal, t.color, t.facade, t.index, t.water, t.waterIndex, t.trees, solid.position, solid.normal, solid.color, solid.index, lamps, signals, signs, poles];
+    for (const s of [...flat, ...high]) parts.push(s.position, s.data, s.index);
+    self.postMessage(t, { transfer: parts.map((p) => p.buffer) as Transferable[] });
   } catch (err) {
     self.postMessage({ key: e.data.key, error: String(err) });
   }

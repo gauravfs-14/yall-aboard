@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { CityRequest, CityTile } from './city.worker.ts';
 import CityWorker from './city.worker.ts?worker';
 import { latOf, lonOf, mercX, mercY, type Frame } from './frame.ts';
-import { lampMaterial, material, shared, waterMaterial } from './light.ts';
+import { furniture } from './furniture.ts';
+import { glowMaterial, groundMaterial, lampMaterial, material, shared, waterMaterial } from './light.ts';
+import type { Surface } from './streets.ts';
 
 const Z = 14;
 const N = 2 ** Z;
@@ -10,7 +12,10 @@ const N = 2 ** Z;
 interface Loaded {
   group: THREE.Group;
   trees: THREE.InstancedMesh[];
-  lamps: THREE.Mesh | null;
+  /** Only drawn after dark. */
+  lamps: THREE.Object3D[];
+  /** Only drawn close by. */
+  small: THREE.Object3D[];
   counts: number[];
   mx: number;
   my: number;
@@ -93,8 +98,11 @@ export class City {
   private walls = material('facade');
   private plant = material('plant');
   readonly water = waterMaterial();
-  private deck = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private ground = [0, 1, 2].map((c) => groundMaterial(c, false));
+  private raised = [0, 1, 2].map((c) => groundMaterial(c, true));
+  private works = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   private lampGlow = lampMaterial();
+  readonly halo = glowMaterial();
   private lampQuad = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private species = new Map<Species, THREE.BufferGeometry>();
   private tick = 0;
@@ -102,6 +110,8 @@ export class City {
   quality = 1;
   /** Places where a landmark model replaces the mapped building: lon, lat, radius in metres. */
   clear: [number, number, number][] = [];
+  /** Bus stops: lon, lat. The city waits for them, because their poles are built with the streets. */
+  stops: [number, number][] | null = null;
 
   constructor() {
     this.workers = Array.from({ length: 2 }, () => {
@@ -146,10 +156,16 @@ export class City {
       t.group.visible = d < reach + 0.9;
       t.group.position.set((t.mx - frame.mx) * frame.scale, 0, (t.my - frame.my) * frame.scale);
       t.group.scale.setScalar(frame.scale / t.scale);
-      if (t.lamps) t.lamps.visible = shared.uNight.value > 0.25;
+      for (const l of t.lamps) l.visible = shared.uNight.value > 0.2;
+      for (const l of t.small) l.visible = d < 1.4;
       const share = Math.min(1, Math.max(0.12, 1.25 - d * 0.45)) * this.quality;
       t.trees.forEach((m, i) => (m.count = Math.ceil(t.counts[i] * share)));
     }
+  }
+
+  /** True once the streets around the camera are there, so the flat roads of the map can step back. */
+  ready(frame: Frame): boolean {
+    return this.group.visible && this.tiles.has(`${Math.floor(frame.mx * N)}/${Math.floor(frame.my * N)}`);
   }
 
   get pending(): number {
@@ -158,7 +174,7 @@ export class City {
 
   private request(x: number, y: number) {
     const key = `${x}/${y}`;
-    if (this.tiles.has(key) || this.asked.has(key) || this.asked.size > 6 || !this.url) return;
+    if (this.tiles.has(key) || this.asked.has(key) || this.asked.size > 6 || !this.url || !this.stops) return;
     this.asked.add(key);
     const lon = lonOf((x + 0.5) / N);
     const lat = latOf((y + 0.5) / N);
@@ -166,7 +182,10 @@ export class City {
     const clear = this.clear
       .map(([a, b, r]): [number, number, number] => [(mercX(a) - x / N) * scale, (mercY(b) - y / N) * scale, r])
       .filter(([a, b]) => a > -400 && b > -400 && a < 3000 && b < 3000);
-    const req: CityRequest = { key, url: this.url.replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)), size: scale / N, lon, lat, clear };
+    const stops = this.stops
+      .map(([a, b]): [number, number] => [(mercX(a) - x / N) * scale, (mercY(b) - y / N) * scale])
+      .filter(([a, b]) => a >= 0 && b >= 0 && a < scale / N && b < scale / N);
+    const req: CityRequest = { key, url: this.url.replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)), size: scale / N, lon, lat, clear, streets: `${location.origin}/api/streets/${key}`, stops };
     this.workers[this.next++ % this.workers.length].postMessage(req);
   }
 
@@ -201,29 +220,61 @@ export class City {
       m.renderOrder = -5;
       group.add(m);
     }
-    if (t.deck.length) {
+    const { flat, high, solid, lamps: posts, signals, signs, poles } = t.streets;
+    const layer = (p: Surface, mat: THREE.Material, order: number) => {
+      if (!p.index.length) return;
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(t.deck, 3));
-      g.setAttribute('color', new THREE.BufferAttribute(t.deckColor, 4, true));
-      g.computeVertexNormals();
-      const n = g.getAttribute('normal');
-      // Winding differs from side to side. A deck is lit from above whichever way it was drawn.
-      for (let i = 0; i < n.count; i++) if (n.getY(i) < 0) n.setY(i, -n.getY(i));
-      const m = new THREE.Mesh(g, this.deck);
+      g.setAttribute('position', new THREE.BufferAttribute(p.position, 3));
+      g.setAttribute('data', new THREE.BufferAttribute(p.data, 4));
+      g.setIndex(new THREE.BufferAttribute(p.index, 1));
+      const m = new THREE.Mesh(g, mat);
       m.receiveShadow = true;
+      m.renderOrder = order;
+      group.add(m);
+      return m;
+    };
+    flat.forEach((p, i) => layer(p, this.ground[i], -3.9 + i * 0.1));
+    high.forEach((p, i) => {
+      const m = layer(p, this.raised[i], i === 2 ? -3.4 : 0);
+      if (m && i === 1) m.castShadow = true;
+    });
+    if (solid.index.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(solid.position, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(solid.normal, 4, true));
+      g.setAttribute('color', new THREE.BufferAttribute(solid.color, 4, true));
+      g.setIndex(new THREE.BufferAttribute(solid.index, 1));
+      const m = new THREE.Mesh(g, this.works);
+      m.castShadow = m.receiveShadow = true;
       group.add(m);
     }
-    let lamps: THREE.Mesh | null = null;
-    if (t.lamps.length) {
+    const small = furniture(posts, signals, signs, poles);
+    if (small.length) group.add(...small);
+    const lamps: THREE.Object3D[] = [];
+    if (posts.length) {
+      const n = posts.length / 5;
+      const pools = new Float32Array(n * 3);
+      const heads = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const [px, py, pz, h, arm] = posts.subarray(i * 5, i * 5 + 5);
+        const hx = px + Math.sin(h) * (arm + 0.3), hz = pz - Math.cos(h) * (arm + 0.3);
+        pools.set([hx, py, hz], i * 3);
+        heads.set([hx, py + 8.66, hz], i * 3);
+      }
       const g = new THREE.InstancedBufferGeometry();
       g.setAttribute('position', this.lampQuad.getAttribute('position'));
       g.setIndex(this.lampQuad.getIndex());
-      g.setAttribute('at', new THREE.InstancedBufferAttribute(t.lamps, 2));
-      g.instanceCount = t.lamps.length / 2;
-      lamps = new THREE.Mesh(g, this.lampGlow);
-      lamps.frustumCulled = false;
-      lamps.renderOrder = -3;
-      group.add(lamps);
+      g.setAttribute('at', new THREE.InstancedBufferAttribute(pools, 3));
+      g.instanceCount = n;
+      const pool = new THREE.Mesh(g, this.lampGlow);
+      pool.frustumCulled = false;
+      pool.renderOrder = -3;
+      const hg = new THREE.BufferGeometry();
+      hg.setAttribute('position', new THREE.BufferAttribute(heads, 3));
+      const halo = new THREE.Points(hg, this.halo);
+      halo.renderOrder = 5;
+      lamps.push(pool, halo);
+      group.add(pool, halo);
     }
     const kinds = speciesAt(lon, lat);
     const split: number[][] = kinds.map(() => []);
@@ -255,14 +306,14 @@ export class City {
       group.add(mesh);
     });
     this.group.add(group);
-    this.tiles.set(t.key, { group, trees, lamps, counts, mx: x / N, my: y / N, scale: 40075016.686 * Math.cos((lat * Math.PI) / 180), used: this.tick });
+    this.tiles.set(t.key, { group, trees, lamps, small, counts, mx: x / N, my: y / N, scale: 40075016.686 * Math.cos((lat * Math.PI) / 180), used: this.tick });
   }
 
   private drop(key: string, t: Loaded) {
     this.group.remove(t.group);
     t.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
-      else if (o instanceof THREE.Mesh) o.geometry.dispose();
+      else if (o instanceof THREE.Mesh || o instanceof THREE.Points) o.geometry.dispose();
     });
     this.tiles.delete(key);
   }

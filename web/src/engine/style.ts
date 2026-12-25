@@ -108,7 +108,7 @@ export function buildStyle(): StyleSpecification {
     })),
     { id: 'lanes', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('motorway', 'trunk', 'primary', 'secondary')), minzoom: 15.5, paint: { 'line-color': c('paint'), 'line-width': metres(0.3, 0.2), 'line-dasharray': [10, 24], 'line-opacity': 0.8 } },
     { id: 'rail-bed', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 13, paint: { 'line-color': c('casing'), 'line-width': metres(4.5, 1.4) } },
-    { id: 'rail', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 8, paint: { 'line-color': c('rail'), 'line-width': metres(1.6, 0.8), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.3, 13, 1] } },
+    { id: 'rail', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 8, paint: { 'line-color': c('rail'), 'line-width': metres(1.6, 0.8), 'line-opacity': RAIL_FADE } },
     { id: 'ties', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 16, paint: { 'line-color': c('rail'), 'line-width': metres(2.6, 1), 'line-dasharray': [0.12, 0.26] } },
     { id: 'net-bus', type: 'line', source: 'network', filter: ['==', ['get', 'mode'], 'bus'], maxzoom: 15, paint: { 'line-color': c('network'), 'line-width': byZoom(6, 0.5, 12, 1.2), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 6, 0.2, 11, 0.28, 14, 0.12, 15, 0] } },
     { id: 'net-rail', type: 'line', source: 'network', filter: ['!=', ['get', 'mode'], 'bus'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(5, 1.4, 12, 3, 16, 3), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.75, 14, 0.8, 16, 0.25] } },
@@ -154,6 +154,16 @@ export function buildStyle(): StyleSpecification {
     layers,
   };
 }
+
+/** Close up, streets are drawn in 3D and the painted ones underneath fade away. */
+export function roadsOnMap(map: MapLibre, on: boolean) {
+  for (const id of ROAD_LAYERS) {
+    map.setPaintProperty(id, 'line-opacity-transition', { duration: 400 });
+    map.setPaintProperty(id, 'line-opacity', on ? (id === 'rail' ? RAIL_FADE : 1) : 0);
+  }
+}
+const RAIL_FADE = ['interpolate', ['linear'], ['zoom'], 8, 0.3, 13, 1] as unknown as ExpressionSpecification;
+const ROAD_LAYERS = ['service', 'minor', 'secondary', 'primary', 'motorway'].flatMap((id) => [`${id}-case`, id]).concat('lanes', 'rail-bed', 'rail', 'ties');
 
 /** Repaints the ground for a sun height. Cheap enough to call whenever the light has visibly moved. */
 export function paintGround(map: MapLibre, altitude: number) {
