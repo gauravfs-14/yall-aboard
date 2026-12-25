@@ -86,7 +86,7 @@ export function corner(name: string): string {
 /** "S - Green Line - Buckner" and "Tech Ridge Park & Ride NB" are control room shorthand. A sign says "Buckner" and "Tech Ridge Park & Ride". */
 export function destination(head: string, route: string): string {
   const s = calm(head)
-    .replace(/^([NSEW] - .*? Line|M-Line Streetcar) - /, '')
+    .replace(/^([NSEW] - (.*? Line|TRE)|M-Line Streetcar) - /, '')
     .replace(/^METRORail\s*-\s*(.*)$/, (_, to) => calm(to))
     .replace(/^(-|To|TO)\s+/, '')
     .replace(/\s+([NSEWIO]B|Inbound|Outbound)$/, '')

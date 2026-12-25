@@ -15,10 +15,20 @@ export interface OsmWay {
 
 export type Mark = 'signal' | 'stop' | 'yield' | 'crossing' | 'level';
 
+/** Ground that belongs to the network: where trains are boarded and where cars are parked. */
+export interface OsmArea {
+  kind: 'platform' | 'parking';
+  /** A platform may be mapped as a line along its edge. */
+  closed: boolean;
+  layer: number;
+  refs: number[];
+}
+
 export interface OsmData {
   lon: Float64Array;
   lat: Float64Array;
   ways: OsmWay[];
+  areas: OsmArea[];
   marks: Map<number, Mark>;
 }
 
@@ -30,7 +40,7 @@ const ROADS = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'prim
 const RAILS = new Set(['rail', 'light_rail', 'tram', 'subway']);
 const TAGS = new Set([
   'highway', 'railway', 'oneway', 'lanes', 'lanes:forward', 'lanes:backward', 'lanes:both_ways', 'turn:lanes', 'turn:lanes:forward', 'turn:lanes:backward', 'layer', 'bridge', 'tunnel',
-  'surface', 'service', 'junction', 'electrified', 'usage', 'access', 'sidewalk', 'name', 'embedded', 'maxspeed', 'covered',
+  'surface', 'service', 'junction', 'electrified', 'usage', 'access', 'sidewalk', 'name', 'embedded', 'maxspeed', 'covered', 'amenity', 'parking', 'public_transport', 'area', 'bus', 'location',
 ]);
 
 class Reader {
@@ -109,6 +119,12 @@ function markOf(k: string, v: string): Mark | null {
   return k === 'railway' && v === 'level_crossing' ? 'level' : null;
 }
 
+function areaOf(t: Record<string, string>): OsmArea['kind'] | null {
+  if (t.amenity === 'parking') return !t.parking || t.parking === 'surface' ? 'parking' : null;
+  if (t.railway === 'platform' || (t.public_transport === 'platform' && t.bus !== 'yes' && t.highway !== 'bus_stop' && t.highway !== 'platform')) return t.tunnel === 'yes' || t.location === 'underground' ? null : 'platform';
+  return null;
+}
+
 export function readOsm(path: string, wanted: Set<number>): OsmData {
   const f64 = (n: number) => new Float64Array(n);
   const i32 = (n: number) => new Int32Array(n);
@@ -117,6 +133,7 @@ export function readOsm(path: string, wanted: Set<number>): OsmData {
   const lats = new Grow(i32);
   const marks = new Map<number, Mark>();
   const ways: OsmWay[] = [];
+  const areas: OsmArea[] = [];
   const text = new TextDecoder();
 
   const find = (id: number) => {
@@ -187,6 +204,22 @@ export function readOsm(path: string, wanted: Set<number>): OsmData {
             const v = V.u();
             if (TAGS.has(k)) tags[k] = strings[v];
           }
+          const area = areaOf(tags);
+          if (area) {
+            const refs: number[] = [];
+            let ref = 0;
+            while (R.p < R.end) {
+              ref += R.s();
+              const i = find(ref);
+              // Half a car park is worse than none.
+              if (i < 0) return;
+              refs.push(i);
+            }
+            const closed = refs.length > 3 && refs[0] === refs[refs.length - 1];
+            if (closed) refs.pop();
+            if (refs.length > 1 && (closed || area === 'platform')) areas.push({ kind: area, closed, layer: Number(tags.layer ?? 0) || 0, refs });
+            return;
+          }
           if (!(ROADS.has(tags.highway) && tags.service !== 'driveway' && tags.service !== 'drive-through') && !RAILS.has(tags.railway)) return;
           const line: number[] = [];
           const flush = () => {
@@ -235,7 +268,7 @@ export function readOsm(path: string, wanted: Set<number>): OsmData {
   // Renumber so that only nodes used by a kept way remain.
   const used = new Int32Array(ids.n).fill(-1);
   let n = 0;
-  for (const w of ways) for (const r of w.refs) if (used[r] < 0) used[r] = n++;
+  for (const w of [...ways, ...areas]) for (const r of w.refs) if (used[r] < 0) used[r] = n++;
   const lon = new Float64Array(n);
   const lat = new Float64Array(n);
   for (let i = 0; i < ids.n; i++) {
@@ -243,8 +276,8 @@ export function readOsm(path: string, wanted: Set<number>): OsmData {
     lon[used[i]] = lons.a[i] / 1e7;
     lat[used[i]] = lats.a[i] / 1e7;
   }
-  for (const w of ways) w.refs = w.refs.map((r) => used[r]);
+  for (const w of [...ways, ...areas]) w.refs = w.refs.map((r) => used[r]);
   const kept = new Map<number, Mark>();
   for (const [i, m] of marks) if (used[i] >= 0) kept.set(used[i], m);
-  return { lon, lat, ways, marks: kept };
+  return { lon, lat, ways, areas, marks: kept };
 }

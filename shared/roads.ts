@@ -16,9 +16,19 @@ export type TileEdge = [k: number, flags: number, f: number, b: number, c: numbe
 /** Where roads meet: x, y, height, clock of the signal (0 for none), its main direction, and per arm its heading in milliradians, half width, class, flags, clear distance and end. */
 export type TileJunction = [x: number, y: number, h: number, signal: number, axis: number, arms: [number, number, number, number, number, number][]];
 
+/** Platform (1) or car park (0), closed or a line, height of the ground it stands on in cm, and points as differences in tile units. */
+export type TileArea = [kind: 0 | 1, closed: 0 | 1, h: number, pts: number[]];
+
+/** Part of a road or track that another tile draws but that comes close to something here: class, flags, half width in cm, points like those of an edge. */
+export type TileNeighbour = [k: number, flags: number, hw: number, pts: number[]];
+
 export interface RoadTile {
   e: TileEdge[];
+  /** Only there to keep lamps, walls, masts and buildings out of the way of it. */
+  n?: TileNeighbour[];
   j: TileJunction[];
+  /** Platforms and car parks. */
+  a?: TileArea[];
   /** Number of street corners. Tells town from country. */
   urban: number;
 }

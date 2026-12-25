@@ -4,8 +4,8 @@
  * which is why the two always agree.
  */
 import { mercX, mercY } from '../shared/geo.ts';
-import { FLAG, KLASS, ROAD_UNITS, type RoadTile, type TileEdge, type TileJunction } from '../shared/roads.ts';
-import { TILE_Z, type Mark, type OsmData, type OsmWay } from './osm.ts';
+import { FLAG, KLASS, ROAD_UNITS, type RoadTile, type TileArea, type TileEdge, type TileJunction } from '../shared/roads.ts';
+import { TILE_Z, type Mark, type OsmArea, type OsmData, type OsmWay } from './osm.ts';
 
 const RAD = Math.PI / 180;
 const M = 111320;
@@ -62,6 +62,7 @@ export interface Network {
   signals: Set<number>;
   /** Signalled nodes that belong to one crossing share a clock and a main direction. */
   clock: Map<number, { seed: number; axis: number }>;
+  areas: OsmArea[];
 }
 
 const CLASS: Record<string, number> = {
@@ -172,11 +173,174 @@ export function buildNetwork(osm: OsmData): Network {
       else arms.set(n, [i * 2 + s]);
     }
   });
-  const net: Network = { lon, lat, h, ways, edges, arms, signals: new Set(), clock: new Map() };
+  const net: Network = { lon, lat, h, ways, edges, arms, signals: new Set(), clock: new Map(), areas: osm.areas };
   controls(net, osm.marks);
   timers(net);
   embed(net);
   return net;
+}
+
+/** Whether two short lines run the same way, and how far the middle of the first lies from the second, in metres. */
+function beside(lon: number[], lat: number[], a: number, b: number, c: number, d: number): { off: number; t: number } | null {
+  const kx = M * Math.cos(lat[a] * RAD);
+  const x = (lon[a] + lon[b]) / 2, y = (lat[a] + lat[b]) / 2;
+  const ux = (lon[b] - lon[a]) * kx, uy = (lat[b] - lat[a]) * M, vx = (lon[d] - lon[c]) * kx, vy = (lat[d] - lat[c]) * M;
+  const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+  if (lu < 0.01 || lv < 0.01 || Math.abs(ux * vx + uy * vy) < 0.97 * lu * lv) return null;
+  const px = (x - lon[c]) * kx, py = (y - lat[c]) * M;
+  const t = (px * vx + py * vy) / (lv * lv);
+  if (t < -0.02 || t > 1.02) return null;
+  return { off: Math.abs(px * vy - py * vx) / lv, t: Math.min(1, Math.max(0, t)) };
+}
+
+/** Groups of bridges that are one structure in the street: a track whose bed reaches into the pavement beside it. */
+function sharedDecks(ways: Way[], bridges: number[], lon: number[], lat: number[], around: (a: number, b: number, f: (way: number, seg: number) => void) => void): number[][] {
+  const root = new Map<number, number>();
+  const top = (i: number): number => {
+    const r = root.get(i) ?? i;
+    return r === i ? i : top(r);
+  };
+  for (const i of bridges) {
+    const w = ways[i];
+    if (!w.rail) continue;
+    const met = new Set<number>();
+    for (let s = 1; s < w.refs.length; s++) {
+      const a = w.refs[s - 1], b = w.refs[s];
+      around(a, b, (j, seg) => {
+        const o = ways[j];
+        if (o.rail || !o.bridge || o.layer !== w.layer || met.has(j)) return;
+        const hit = beside(lon, lat, a, b, o.refs[seg - 1], o.refs[seg]) ?? beside(lon, lat, o.refs[seg - 1], o.refs[seg], a, b);
+        if (hit && hit.off < o.hw + w.hw) met.add(j);
+      });
+    }
+    for (const j of met) root.set(top(j), top(i));
+  }
+  const groups = new Map<number, number[]>();
+  for (const i of bridges) {
+    const r = top(i);
+    if (r === i && !root.size) continue;
+    const g = groups.get(r);
+    if (g) g.push(i);
+    else groups.set(r, [i]);
+  }
+  return [...groups.values()].filter((g) => g.length > 1);
+}
+
+/** Brings the streets down, or up, to the rails at every level crossing. */
+function crossings(ways: Way[], maps: Map<number, number[]>[], h: number[], bed: Map<number, number>, dist: (a: number, b: number) => number) {
+  const [roads, rails] = maps;
+  const steps = (n: number, f: (to: number, d: number) => void) => {
+    const l = roads.get(n) ?? [];
+    for (let k = 0; k < l.length; k += 2) {
+      const r = ways[l[k]].refs;
+      for (const s of [l[k + 1] - 1, l[k + 1] + 1]) if (s >= 0 && s < r.length) f(r[s], dist(n, r[s]));
+    }
+  };
+  const deck = (n: number) => {
+    const l = roads.get(n)!;
+    for (let k = 0; k < l.length; k += 2) if (ways[l[k]].bridge) return true;
+    return false;
+  };
+  const target = new Map<number, { f: number; y: number }>();
+  for (const n of rails.keys()) {
+    if (!roads.has(n)) continue;
+    const y = bed.get(n) ?? 0;
+    if (Math.abs(h[n] - y) < 0.1 && y < 0.1) continue;
+    // Everything within reach, but no further than the first bridge.
+    const best = new Map<number, number>([[n, 0]]);
+    const open: [number, number][] = [[0, n]];
+    let reach = 90;
+    while (open.length) {
+      let q = 0;
+      for (let k = 1; k < open.length; k++) if (open[k][0] < open[q][0]) q = k;
+      const [d, at] = open.splice(q, 1)[0];
+      if (d > best.get(at)!) continue;
+      if (d >= reach) break;
+      if (d > 0 && deck(at)) {
+        reach = d;
+        break;
+      }
+      steps(at, (to, len) => {
+        if (d + len < (best.get(to) ?? Infinity)) {
+          best.set(to, d + len);
+          open.push([d + len, to]);
+        }
+      });
+    }
+    for (const [at, d] of best) {
+      if (d >= reach || (rails.has(at) && at !== n)) continue;
+      const f = smooth(d / reach);
+      const t = target.get(at);
+      if (!t || f < t.f) target.set(at, { f, y });
+    }
+  }
+  for (const [n, { f, y }] of target) h[n] = y + (h[n] - y) * f;
+}
+
+/** The last word on steps in a track: whatever is left is filled up to a slope. */
+function ease(ways: Way[], h: number[], dist: (a: number, b: number) => number) {
+  const MOST = 0.08;
+  const rails = ways.filter((w) => w.rail && !w.tunnel);
+  for (let round = 0; round < 30; round++) {
+    let moved = false;
+    const lift = (n: number, from: number) => {
+      const y = h[from] - dist(n, from) * MOST;
+      if (y > h[n] + 0.02) {
+        h[n] = y;
+        moved = true;
+      }
+    };
+    for (const w of rails) {
+      for (let i = 1; i < w.refs.length; i++) lift(w.refs[i], w.refs[i - 1]);
+      for (let i = w.refs.length - 2; i >= 0; i--) lift(w.refs[i], w.refs[i + 1]);
+    }
+    if (!moved) break;
+  }
+}
+
+/** Roads climb faster than trains. Where a track lies in the pavement or against it, it takes the slope of the road. */
+function settle(ways: Way[], lon: number[], lat: number[], h: number[]) {
+  const CELL = 0.0004;
+  const key = (x: number, y: number) => Math.floor(x / CELL) * 1_000_003 + Math.floor(y / CELL);
+  const want = new Map<number, [number, number][]>();
+  const rails = ways.filter((w) => (w.k === KLASS.light || w.k === KLASS.tram) && !w.tunnel);
+  for (const w of rails) for (const r of w.refs) for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) want.set(key(lon[r] + dx * CELL, lat[r] + dy * CELL), []);
+  ways.forEach((w, i) => {
+    if (w.rail || w.tunnel) return;
+    for (let s = 1; s < w.refs.length; s++) {
+      const a = w.refs[s - 1], b = w.refs[s];
+      if (h[a] < 0.05 && h[b] < 0.05) {
+        let near = false;
+        for (const r of [a, b]) if (want.has(key(lon[r], lat[r]))) near = true;
+        if (!near) continue;
+      }
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(lon[a] - lon[b]), Math.abs(lat[a] - lat[b])) / CELL));
+      for (let k = 0; k <= n; k++) want.get(key(lon[a] + ((lon[b] - lon[a]) * k) / n, lat[a] + ((lat[b] - lat[a]) * k) / n))?.push([i, s]);
+    }
+  });
+  const next = new Map<number, number>();
+  for (const w of rails) w.refs.forEach((r, i) => {
+    const a = w.refs[Math.max(0, i - 1)], b = w.refs[Math.min(w.refs.length - 1, i + 1)];
+    const kx = M * Math.cos(lat[r] * RAD);
+    const ux = (lon[b] - lon[a]) * kx, uy = (lat[b] - lat[a]) * M, lu = Math.hypot(ux, uy) || 1;
+    let best = 1.5, y = 0;
+    for (const [j, s] of want.get(key(lon[r], lat[r])) ?? []) {
+      const c = ways[j].refs[s - 1], d = ways[j].refs[s];
+      const vx = (lon[d] - lon[c]) * kx, vy = (lat[d] - lat[c]) * M, lv = Math.hypot(vx, vy);
+      if (lv < 0.01 || Math.abs(ux * vx + uy * vy) < 0.95 * lu * lv) continue;
+      const px = (lon[r] - lon[c]) * kx, py = (lat[r] - lat[c]) * M;
+      const t = Math.min(1, Math.max(0, (px * vx + py * vy) / (lv * lv)));
+      const gap = Math.hypot(px - vx * t, py - vy * t) - ways[j].hw - w.hw;
+      const up = h[c] + (h[d] - h[c]) * t;
+      if (gap < best && (Math.abs(up - h[r]) < 3 || (gap < -1.5 && !w.bridge && !ways[j].bridge))) {
+        best = gap;
+        y = up;
+      }
+    }
+    // Fades out over the last metre and a half as the two part.
+    if (best < 1.5) next.set(r, h[r] + (y - h[r]) * smooth((1.5 - best) / 1.5));
+  });
+  for (const [r, y] of next) h[r] = y;
 }
 
 /** Works out how high every bridge has to be from what it crosses, and slopes the roads on either side up to it. */
@@ -239,6 +403,24 @@ function liftBridges(ways: Way[], lon: number[], lat: number[], dist: (a: number
     }
     rise.set(i, Math.min(32, H));
   }
+  const decks = sharedDecks(ways, bridges, lon, lat, (a, b, f) => cells(a, b, (k) => {
+    const g = grid.get(k)!;
+    for (let q = 0; q < g.length; q += 2) f(g[q], g[q + 1]);
+  }));
+  /** A track and the road beside it on one bridge lie equally high. */
+  const level = () => {
+    for (const d of decks) {
+      const top = Math.max(...d.map((i) => rise.get(i)!));
+      for (const i of d) rise.set(i, top);
+    }
+  };
+  level();
+  // And they climb to it side by side.
+  const slope = new Map<number, number>();
+  for (const d of decks) {
+    const road = Math.max(...d.map((i) => grade(ways[i])));
+    for (const i of d) slope.set(i, road);
+  }
 
   // Which way segments leave each node. Rail and road never share a slope.
   const link = (): Map<number, number[]>[] => {
@@ -256,7 +438,7 @@ function liftBridges(ways: Way[], lon: number[], lat: number[], dist: (a: number
   };
   const spread = (i: number, H: number, maps: Map<number, number[]>[], visit: (way: number, seg: number) => void, land: (node: number, y: number) => void) => {
     const w = ways[i];
-    const reach = (H * 1.5) / grade(w);
+    const reach = (H * 1.5) / (slope.get(i) ?? grade(w));
     const best = new Map<number, number>();
     const open: [number, number][] = w.refs.map((r) => [0, r]);
     for (const r of w.refs) best.set(r, 0);
@@ -349,7 +531,14 @@ function liftBridges(ways: Way[], lon: number[], lat: number[], dist: (a: number
       }
     }
     if (!fixed) break;
+    level();
   }
+  // Track and street share the point where they cross on the level. The street comes to the track, never the other way round.
+  const bed = new Map<number, number>();
+  for (const i of order) if (ways[i].rail && rise.get(i)! >= 0.3) spread(i, rise.get(i)!, maps, () => {}, (n, y) => bed.set(n, Math.max(bed.get(n) ?? 0, y)));
+  crossings(ways, maps, h, bed, dist);
+  settle(ways, lon, lat, h);
+  ease(ways, h, dist);
   return h.map((y) => (y < 0.08 ? 0 : y));
 }
 
@@ -478,7 +667,7 @@ function embed(net: Network) {
         const a = r.nodes[s - 1], b = r.nodes[s];
         const ax = (lon[a] - x) * kx, ay = (lat[a] - y) * M, dx = (lon[b] - lon[a]) * kx, dy = (lat[b] - lat[a]) * M;
         const t = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
-        return Math.hypot(ax + dx * t, ay + dy * t) < r.way.hw + 0.6;
+        return Math.hypot(ax + dx * t, ay + dy * t) < r.way.hw + (e.way.bridge ? e.way.hw : 0.6);
       });
       if (hit) on++;
     }
@@ -514,6 +703,7 @@ export function cutTiles(net: Network): Map<string, RoadTile> {
     const out: TileEdge = [w.k, w.flags | (e.embedded ? FLAG.embedded : 0), w.f, w.b, w.c, Math.round(w.hw * 100), Math.round(w.lw * 100), ends[0], ends[1], ends[2], ends[3], w.turn && e.end[1].ctl === 1 ? w.turn : 0, pts];
     t.e.push(out);
   }
+  neighbours(net, tiles);
   for (const [n, list] of arms) {
     const roads = list.filter((a) => !edges[a >> 1].way.rail && !edges[a >> 1].way.tunnel);
     const real = roads.filter((a) => edges[a >> 1].way.k !== KLASS.service).length;
@@ -530,5 +720,121 @@ export function cutTiles(net: Network): Map<string, RoadTile> {
     ];
     t.j.push(j);
   }
+  const beside = trackHeights(net);
+  for (const a of net.areas) {
+    const up = a.kind === 'platform' ? beside(a.refs) : 0;
+    // A platform with no track in the open beside it belongs to a tunnel or to a museum.
+    if (up === null || (a.kind === 'platform' && a.layer < 0)) continue;
+    const { t, x, y } = tile(a.refs[0]);
+    const pts: number[] = [];
+    let p = [0, 0];
+    for (const n of a.refs) {
+      const q = units(n, x, y);
+      pts.push(q[0] - p[0], q[1] - p[1]);
+      p = q;
+    }
+    (t.a ??= []).push([a.kind === 'platform' ? 1 : 0, a.closed ? 1 : 0, Math.round(up * 100), pts] satisfies TileArea);
+  }
   return tiles;
+}
+
+/** Tells every tile about the roads and tracks of other tiles that run through it or close to its own. */
+function neighbours(net: Network, tiles: Map<string, RoadTile>) {
+  const { lon, lat, h, edges } = net;
+  const CELL = 0.0003;
+  const spot = (x: number, y: number) => Math.floor(x / CELL) * 1_000_003 + Math.floor(y / CELL);
+  const home = (n: number) => `${Math.floor(mercX(lon[n]) * N)}/${Math.floor(mercY(lat[n]) * N)}`;
+  const along = (a: number, b: number, f: (x: number, y: number) => void) => {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(lon[a] - lon[b]), Math.abs(lat[a] - lat[b])) / (CELL * 0.7)));
+    for (let k = 0; k <= n; k++) f(lon[a] + ((lon[b] - lon[a]) * k) / n, lat[a] + ((lat[b] - lat[a]) * k) / n);
+  };
+  const open = edges.filter((e) => !e.way.tunnel);
+  const owner = open.map((e) => home(e.nodes[e.nodes.length >> 1]));
+  // Where a tile's own lines leave it, or run along its border.
+  const claims = new Map<number, Set<string>>();
+  const claim = (k: number, t: string) => {
+    const s = claims.get(k);
+    if (s) s.add(t);
+    else claims.set(k, new Set([t]));
+  };
+  open.forEach((e, i) => {
+    for (let s = 1; s < e.nodes.length; s++) along(e.nodes[s - 1], e.nodes[s], (x, y) => {
+      const u = mercX(x) * N, v = mercY(y) * N;
+      const fx = u - Math.floor(u), fy = v - Math.floor(v);
+      const inside = `${Math.floor(u)}/${Math.floor(v)}` === owner[i];
+      if (inside && fx > 0.03 && fx < 0.97 && fy > 0.03 && fy < 0.97) return;
+      for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) claim(spot(x + dx * CELL, y + dy * CELL), owner[i]);
+    });
+  });
+  open.forEach((e, i) => {
+    const wanted = new Map<string, number[]>();
+    for (let s = 1; s < e.nodes.length; s++) {
+      const here = new Set<string>();
+      along(e.nodes[s - 1], e.nodes[s], (x, y) => {
+        here.add(`${Math.floor(mercX(x) * N)}/${Math.floor(mercY(y) * N)}`);
+        for (const t of claims.get(spot(x, y)) ?? []) here.add(t);
+      });
+      here.delete(owner[i]);
+      for (const t of here) {
+        const l = wanted.get(t);
+        if (l) l.push(s);
+        else wanted.set(t, [s]);
+      }
+    }
+    for (const [key, segs] of wanted) {
+      const t = tiles.get(key);
+      if (!t) continue;
+      const [X, Y] = key.split('/').map(Number);
+      let pts: number[] = [];
+      let p = [0, 0, 0];
+      const put = (n: number) => {
+        const q = [Math.round((mercX(lon[n]) * N - X) * ROAD_UNITS), Math.round((mercY(lat[n]) * N - Y) * ROAD_UNITS), Math.round(h[n] * 100)];
+        pts.push(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+        p = q;
+      };
+      segs.forEach((s, k) => {
+        if (k === 0 || segs[k - 1] !== s - 1) put(e.nodes[s - 1]);
+        put(e.nodes[s]);
+        if (segs[k + 1] === s + 1) return;
+        (t.n ??= []).push([e.way.k, e.way.flags, Math.round(e.way.hw * 100), pts]);
+        pts = [];
+        p = [0, 0, 0];
+      });
+    }
+  });
+}
+
+/** Height of the nearest open track, for platforms: null when there is none within 25 metres. */
+function trackHeights(net: Network): (refs: number[]) => number | null {
+  const { lon, lat, h } = net;
+  const CELL = 0.0004;
+  const grid = new Map<string, [number, number, number][]>();
+  const put = (x: number, y: number, z: number) => {
+    const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+    const l = grid.get(k);
+    if (l) l.push([x, y, z]);
+    else grid.set(k, [[x, y, z]]);
+  };
+  for (const e of net.edges) {
+    if (!e.way.rail || e.way.tunnel) continue;
+    for (let i = 1; i < e.nodes.length; i++) {
+      const a = e.nodes[i - 1], b = e.nodes[i];
+      const n = Math.max(1, Math.ceil((e.cum[i] - e.cum[i - 1]) / 10));
+      for (let k = 0; k <= n; k++) put(lon[a] + ((lon[b] - lon[a]) * k) / n, lat[a] + ((lat[b] - lat[a]) * k) / n, h[a] + ((h[b] - h[a]) * k) / n);
+    }
+  }
+  return (refs) => {
+    let best = 25, up: number | null = null;
+    for (const r of refs) {
+      const x = Math.floor(lon[r] / CELL), y = Math.floor(lat[r] / CELL);
+      for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const [a, b, z] of grid.get(`${i},${j}`) ?? []) {
+        const d = Math.hypot((a - lon[r]) * M * Math.cos(lat[r] * RAD), (b - lat[r]) * M);
+        if (d < best) {
+          best = d;
+          up = z;
+        }
+      }
+    }
+    return up;
+  };
 }
