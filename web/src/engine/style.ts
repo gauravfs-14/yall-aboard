@@ -5,13 +5,14 @@ import { moods } from './sun.ts';
 /** Ground colours in three moods. The map blends between them as the sun moves. */
 const PALETTE = {
   //            day        dusk       night
-  land: ['#c9caa8', '#6d6c78', '#0c1220'],
+  land: ['#a9ad82', '#6d6c78', '#0c1220'],
   landFar: ['#e3e2d2', '#7f7a85', '#0b1019'],
-  city: ['#cfcbb9', '#6b6a7a', '#111828'],
-  park: ['#a9b983', '#566257', '#0f1b1f'],
-  wood: ['#97ab78', '#4d5a50', '#0d191c'],
+  city: ['#a6ab7f', '#5f6364', '#101a22'],
+  shops: ['#b9b6aa', '#6b6a7a', '#111828'],
+  park: ['#96a86c', '#566257', '#0f1b1f'],
+  wood: ['#7f9560', '#4d5a50', '#0d191c'],
   sand: ['#e0d3ac', '#a98f78', '#1b1d26'],
-  industry: ['#c8c4bc', '#8a7c82', '#141a28'],
+  industry: ['#b8b4aa', '#8a7c82', '#141a28'],
   water: ['#7fa9bd', '#8d7f9c', '#0a1a30'],
   road: ['#84868a', '#484658', '#2a2d3b'],
   town: ['#d8d5c6', '#8b7f88', '#2b2630'],
@@ -35,10 +36,19 @@ type RGB = [number, number, number];
 
 const hex = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
 
-function mixer(altitude: number) {
+/** The same ground in the desert: caliche and dry grass. */
+const DRY: Partial<Record<Key, readonly [string, string, string]>> = {
+  land: ['#b9a67e', '#77685f', '#12141d'], city: ['#b5a684', '#6f645f', '#12161f'], park: ['#aaa06f', '#665f55', '#10181d'], wood: ['#96935f', '#575448', '#0e161a'],
+};
+
+/** 0 in green East Texas, 1 beyond the Pecos. */
+export const dryness = (lon: number) => Math.min(1, Math.max(0, (-98.5 - lon) / 4));
+
+function mixer(altitude: number, dry = 0) {
   const m = moods(altitude);
   return (k: Key) => {
-    const [a, b, c] = PALETTE[k].map(hex);
+    const d = DRY[k];
+    const [a, b, c] = PALETTE[k].map((h, i) => (d ? hex(h).map((v, j) => v + (hex(d[i])[j] - v) * dry) : hex(h)));
     return `rgb(${[0, 1, 2].map((i) => Math.round(a[i] * m.day + b[i] * m.dusk + c[i] * m.night)).join(',')})`;
   };
 }
@@ -70,7 +80,8 @@ export function buildStyle(): StyleSpecification {
   ];
   const layers: LayerSpecification[] = [
     { id: 'bg', type: 'background', paint: { 'background-color': c('land') } },
-    { id: 'residential', type: 'fill', ...omt, 'source-layer': 'landuse', filter: klass('residential', 'suburb', 'neighbourhood', 'commercial', 'retail'), paint: { 'fill-color': c('city') } },
+    { id: 'residential', type: 'fill', ...omt, 'source-layer': 'landuse', filter: klass('residential', 'suburb', 'neighbourhood'), paint: { 'fill-color': c('city') } },
+    { id: 'shops', type: 'fill', ...omt, 'source-layer': 'landuse', filter: klass('commercial', 'retail'), paint: { 'fill-color': c('shops') } },
     { id: 'industry', type: 'fill', ...omt, 'source-layer': 'landuse', filter: klass('industrial', 'railway', 'military', 'quarry'), paint: { 'fill-color': c('industry') } },
     { id: 'grass', type: 'fill', ...omt, 'source-layer': 'landcover', filter: klass('grass', 'farmland', 'wetland'), paint: { 'fill-color': c('park'), 'fill-opacity': 0.6 } },
     { id: 'park', type: 'fill', ...omt, 'source-layer': 'park', paint: { 'fill-color': c('park'), 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 6, 0.35, 12, 0.8] } },
@@ -111,7 +122,7 @@ export function buildStyle(): StyleSpecification {
     { id: 'rail', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 8, paint: { 'line-color': c('rail'), 'line-width': metres(1.6, 0.8), 'line-opacity': RAIL_FADE } },
     { id: 'ties', type: 'line', ...omt, 'source-layer': 'transportation', filter: both(ground, klass('rail', 'transit')), minzoom: 16, paint: { 'line-color': c('rail'), 'line-width': metres(2.6, 1), 'line-dasharray': [0.12, 0.26] } },
     { id: 'net-bus', type: 'line', source: 'network', filter: ['==', ['get', 'mode'], 'bus'], maxzoom: 15, paint: { 'line-color': c('network'), 'line-width': byZoom(6, 0.5, 12, 1.2), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 6, 0.2, 11, 0.28, 14, 0.12, 15, 0] } },
-    { id: 'net-rail', type: 'line', source: 'network', filter: ['!=', ['get', 'mode'], 'bus'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(5, 1.4, 12, 3, 16, 3), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.75, 14, 0.8, 16, 0.25] } },
+    { id: 'net-rail', type: 'line', source: 'network', filter: ['!=', ['get', 'mode'], 'bus'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(5, 1.4, 12, 3, 16, 3), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.75, 14, 0.8, 15.5, 0] } },
     { id: 'speeds', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(6, 1, 11, 2.4, 14, 5, 17, 8), 'line-offset': byZoom(9, 0, 12, 1.5, 15, 3), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 5.5, 0.55, 13, 0.9, 14.5, 0.35, 16, 0.12] } },
     { id: 'line-case', type: 'line', source: 'focus', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': byZoom(6, 4, 14, 8, 18, 14), 'line-opacity': 0.9 } },
     { id: 'line', type: 'line', source: 'focus', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(6, 2.2, 14, 5, 18, 9) } },
@@ -166,13 +177,14 @@ const RAIL_FADE = ['interpolate', ['linear'], ['zoom'], 8, 0.3, 13, 1] as unknow
 const ROAD_LAYERS = ['service', 'minor', 'secondary', 'primary', 'motorway'].flatMap((id) => [`${id}-case`, id]).concat('lanes', 'rail-bed', 'rail', 'ties');
 
 /** Repaints the ground for a sun height. Cheap enough to call whenever the light has visibly moved. */
-export function paintGround(map: MapLibre, altitude: number) {
-  const c = mixer(altitude);
+export function paintGround(map: MapLibre, altitude: number, dry = 0) {
+  const c = mixer(altitude, dry);
   const night = moods(altitude).night;
   const near = (a: Key, b: Key) => ['interpolate', ['linear'], ['zoom'], 10, c(a), 14.5, c(b)] as unknown as ExpressionSpecification;
   const set = (id: string, prop: string, v: unknown) => map.setPaintProperty(id, prop as never, v as never);
   set('bg', 'background-color', near('landFar', 'land'));
   set('residential', 'fill-color', near('town', 'city'));
+  set('shops', 'fill-color', near('town', 'shops'));
   set('outside', 'fill-color', c('outside'));
   set('industry', 'fill-color', c('industry'));
   set('apron', 'fill-color', c('industry'));

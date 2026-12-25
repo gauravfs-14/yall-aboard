@@ -21,6 +21,8 @@ export const shared = {
 
 const c = (h: string) => new THREE.Color(h);
 const SKY = {
+  land: [c('#9da277'), c('#5b5f5c'), c('#0f1820')],
+  desert: [c('#ae9c76'), c('#6f625a'), c('#11131b')],
   zenith: [c('#3f7fc4'), c('#34437c'), c('#03060f')],
   horizon: [c('#cfe0e8'), c('#dba394'), c('#141d33')],
   sun: [c('#fff1d8'), c('#ffa066'), c('#7f9ae0')],
@@ -35,6 +37,8 @@ export class Lights {
   readonly hemi = new THREE.HemisphereLight();
   /** Unit vector towards the light that casts shadows: the sun, or the moon after dark. */
   readonly dir = new THREE.Vector3(0, 1, 0);
+  /** What the ground looks like from far away. */
+  readonly land = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
     scene.add(this.sun, this.sun.target, this.hemi);
@@ -44,11 +48,13 @@ export class Lights {
     this.sun.shadow.normalBias = 0.6;
   }
 
-  set(s: Sun) {
+  set(s: Sun, dry = 0) {
     const m = moods(s.altitude);
     mix(shared.uZenith.value, SKY.zenith, m);
     mix(shared.uHorizon.value, SKY.horizon, m);
     mix(shared.uSunColor.value, SKY.sun, m);
+    mix(this.land, SKY.land, m);
+    this.land.lerp(mix(new THREE.Color(), SKY.desert, m), dry);
     mix(this.hemi.color, SKY.sky, m);
     mix(this.hemi.groundColor, SKY.ground, m);
     shared.uNight.value = Math.min(1, m.night + m.dusk * 0.45);
@@ -72,7 +78,7 @@ vec3 skyColor(vec3 d){
   float a = max(dot(d, uSunDir), 0.0);
   return s + uSunColor * (pow(a, 6.0) * 0.16 + pow(a, 60.0) * 0.25) * smoothstep(-0.18, 0.02, uSunDir.y);
 }
-float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float hash21(vec2 p){ vec3 q = fract(mod(p, 4096.0).xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 `;
 
 /**
@@ -90,12 +96,12 @@ export function material(kind: 'model' | 'facade' | 'plant' | 'monument', extra:
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
         varying vec3 vW;
-        ${kind === 'facade' ? 'attribute vec4 facade; varying vec4 vF;' : ''}
+        ${kind === 'facade' ? 'attribute vec4 facade; varying vec2 vF; flat varying vec2 vS;' : ''}
         ${kind === 'model' ? 'attribute vec2 aux; attribute vec3 tint; varying float vGlow; varying float vX; varying float vPhase;' : ''}
         ${kind === 'plant' ? 'uniform float uTime;' : ''}`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         vColor.rgb = pow(vColor.rgb, vec3(2.2));
-        ${kind === 'facade' ? 'vF = facade;' : ''}
+        ${kind === 'facade' ? 'vF = facade.xy; vS = facade.zw;' : ''}
         ${kind === 'model' ? 'vGlow = aux.x; vX = position.x; vPhase = tint.x; vColor.rgb = mix(vColor.rgb, pow(tint, vec3(2.2)), aux.y);' : ''}`)
       .replace('#include <project_vertex>', `
         ${kind === 'plant' ? 'transformed.xz += sin(uTime * 1.3 + instanceMatrix[3].xz * 0.3) * 0.05 * max(0.0, position.y - 2.0) * 0.4;' : ''}
@@ -119,7 +125,7 @@ export function material(kind: 'model' | 'facade' | 'plant' | 'monument', extra:
       .replace('#include <common>', `#include <common>
         ${HAZE}
         varying vec3 vW;
-        ${kind === 'facade' ? 'varying vec4 vF;' : ''}
+        ${kind === 'facade' ? `${NOISE} uniform vec2 uShift; varying vec2 vF; flat varying vec2 vS;` : ''}
         ${kind === 'model' ? 'varying float vGlow; varying float vX; varying float vPhase;' : ''}`)
       // Normals are given per face and always point outwards, whichever way the triangle winds.
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
@@ -145,9 +151,10 @@ const REFLECT = /* glsl */ `
 const MODEL = /* glsl */ `
   if (vGlow > 0.5) {
     ${REFLECT}
-    if (vGlow < 1.5) {
+    if (vGlow > 9.5) totalEmissiveRadiance += mirror * fres * 0.75;
+    else if (vGlow < 1.5) {
       totalEmissiveRadiance += mirror * fres * 0.75;
-      totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * 0.55 * uNight * (0.82 + 0.18 * sin(vX * 2.1));
+      totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * uNight * (0.26 + 0.2 * smoothstep(-0.4, 0.6, sin(vX * 7.6)) + 0.1 * sin(vX * 2.1));
     } else if (vGlow < 2.5) totalEmissiveRadiance += vec3(1.0, 0.95, 0.82) * (0.5 + 2.4 * uNight);
     else if (vGlow < 3.5) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (0.25 + 1.1 * uNight);
     else if (vGlow < 4.5) totalEmissiveRadiance += vec3(1.0, 0.55, 0.08) * (0.7 + 0.6 * uNight);
@@ -164,41 +171,145 @@ const MODEL = /* glsl */ `
   }
 `;
 
+/**
+ * Walls: curtain walls, ribbon windows, punched windows, shopfronts and houses, laid out so that a whole number
+ * of bays fits every wall. Close by there are rooms behind the glass, traced per pixel.
+ */
 const FACADE = /* glsl */ `
-  float H = abs(vF.z);
+  float H = abs(vS.x);
   if (H > 0.0) {
-    ${REFLECT}
-    bool house = vF.z < 0.0;
-    float seed = vF.w;
-    float tower = step(45.0, H);
-    vec2 cell = house ? vec2(3.6 + seed, 3.0) : vec2(mix(3.4 + seed * 1.6, 1.8 + seed, tower), mix(3.7, 4.0, tower));
-    vec2 g = vF.xy / cell;
-    vec2 f = fract(g);
-    vec2 id = floor(g);
+    vec3 toEye = vW - cameraPosition;
+    float dist0 = length(toEye);
+    vec3 eye = toEye / dist0;
+    vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    float len = floor(vS.y) / 10.0;
+    float seed = fract(vS.y), s2 = fract(seed * 57.31), s3 = fract(seed * 131.7);
+    bool house = vS.x < 0.0, tower = H > 45.0;
+    bool curtain = !house && (tower ? s2 < 0.62 : H > 14.0 && s2 < 0.16);
+    bool ribbon = !house && !curtain && s2 > 0.76;
+    bool shop = !house && !tower && H > 4.5 && H < 45.0 && vF.y < 4.3 && s3 > 0.3;
+    float detail = 1.0 - smoothstep(45.0, 130.0, dist0);
+    float fine = 1.0 - smoothstep(10.0, 38.0, dist0);
+    vec2 cell = house ? vec2(3.4 + s3, 2.9) : shop ? vec2(4.6, 4.3) : curtain ? vec2(1.5 + s3 * 0.4, 3.9) : ribbon ? vec2(1.7, 3.8) : vec2(2.9 + s3 * 1.5, 3.5 + 0.3 * s2);
+    float bays = max(1.0, floor(len / cell.x + 0.5));
+    cell.x = len / bays;
+    vec2 g = vF / cell, f = fract(g), id = floor(g);
     vec2 w = max(fwidth(g), vec2(1e-4));
-    vec2 lo = house ? vec2(0.33, 0.32) : mix(vec2(0.2 + seed * 0.1, 0.28), vec2(0.06, 0.16), tower);
-    vec2 hi = house ? vec2(0.67, 0.76) : mix(vec2(0.8 - seed * 0.1, 0.82), vec2(0.94, 0.95), tower);
-    bool shop = !house && H > 9.0 && H < 45.0 && vF.y < 4.0 && seed > 0.35;
-    if (shop) { lo = vec2(0.07, 0.1); hi = vec2(0.93, 0.8); }
+    vec2 lo = house ? vec2(0.33, 0.3) : shop ? vec2(0.05, 0.1) : curtain ? vec2(0.03, 0.02) : ribbon ? vec2(0.02, 0.3) : vec2(0.24 - s3 * 0.08, 0.24);
+    vec2 hi = house ? vec2(0.67, 0.76) : shop ? vec2(0.95, 0.72) : curtain ? vec2(0.97, 0.76) : ribbon ? vec2(0.98, 0.8) : vec2(0.76 + s3 * 0.08, 0.8);
+    bool door = house && id.y < 0.5 && abs(id.x - floor(bays * 0.5)) < 0.5 && s2 > 0.5;
+    if (door) { lo = vec2(0.5 - 0.5 / cell.x, 0.0); hi = vec2(0.5 + 0.5 / cell.x, 0.73); }
     vec2 e = smoothstep(lo - w, lo + w, f) * (1.0 - smoothstep(hi - w, hi + w, f));
     float cover = (hi.x - lo.x) * (hi.y - lo.y);
     // Far away, windows melt into an even tone instead of flickering.
     float far = smoothstep(0.35, 0.9, max(w.x, w.y));
     float glass = mix(e.x * e.y, cover, far);
-    if (vF.y > H - 0.7) glass *= 1.0 - far * 0.5;
-    if (house && hash21(id + seed * 91.0) < 0.3) glass *= far;
-    diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 5.0, vF.y));
-    if (H < 45.0 && !house) diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - smoothstep(0.0, 0.05 + w.y, f.y)) * (1.0 - far);
-    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.035, 0.05, 0.065), diffuseColor.rgb * 0.35, 0.3 * tower), glass);
-    totalEmissiveRadiance += mirror * fres * glass * mix(0.55, 0.95, tower) * (1.0 - 0.5 * uNight);
-    float r = hash21(id + floor(seed * 977.0));
-    float share = (house ? 0.4 : mix(0.2, 0.27, tower)) * (0.35 + 1.3 * fract(seed * 57.0));
-    // Offices empty floor by floor.
-    if (!house && hash21(vec2(id.y, floor(seed * 331.0))) < 0.35) share *= 0.25;
-    if (shop) share = 0.75;
-    float on = mix(step(1.0 - share, r), share, far) * smoothstep(0.15, 0.75, uNight);
-    vec3 lamp = mix(vec3(1.0, 0.66, 0.32), vec3(0.95, 0.9, 0.78), fract(r * 7.3) * (house ? 0.3 : 0.9));
-    totalEmissiveRadiance += lamp * on * glass * (0.3 + 0.6 * fract(r * 13.7)) * mix(1.0, 0.75, far);
+    float roomy = step(1.5, len) * (1.0 - smoothstep(H - 0.6, H - 0.4, floor(g.y + 0.001) * cell.y + hi.y * cell.y) * (1.0 - far));
+    glass *= roomy;
+    if (house && !door && hash21(id + seed * 91.0) < 0.3) glass *= far;
+
+    // The wall itself: weathering, streaks below the sills, brick courses or panel joints, a cap along the roof.
+    vec3 wall = diffuseColor.rgb;
+    float dirt = vn(vF * 0.22 + seed * 40.0) * 0.6 + vn(vec2(vF.x * 1.7, vF.y * 0.12) + seed * 90.0) * 0.4;
+    wall *= 0.86 + 0.24 * dirt;
+    bool brick = !tower && wall.r > wall.b * 2.1;
+    if (brick) {
+      vec2 b = vec2(vF.x / 0.21, vF.y / 0.075);
+      b.x += 0.5 * mod(floor(b.y), 2.0);
+      vec2 bw = fwidth(b);
+      vec2 j = smoothstep(vec2(0.05) - bw, vec2(0.05) + bw, fract(b)) ;
+      float show = fine * (1.0 - smoothstep(0.3, 0.8, bw.y));
+      wall *= mix(1.0, (0.82 + 0.3 * hash21(floor(b))) , show);
+      wall = mix(wall, vec3(0.42, 0.39, 0.35), (1.0 - j.x * j.y) * show * 0.6);
+    } else if (house) {
+      float c = vF.y / 0.19, cw = fwidth(c);
+      wall *= 1.0 - 0.22 * fine * (1.0 - smoothstep(0.0, 0.12 + cw, fract(c))) * (1.0 - smoothstep(0.3, 0.8, cw));
+    } else if (!curtain) {
+      vec2 j = min(f, 1.0 - f) * cell;
+      wall *= 1.0 - 0.22 * detail * (1.0 - smoothstep(0.015, 0.03 + w.y * cell.y, min(j.x, j.y)));
+    }
+    if (!house) wall *= mix(1.0, 0.72, (1.0 - smoothstep(0.55, 0.6, vF.y)) * detail);
+    wall *= mix(0.72, 1.0, smoothstep(0.0, 4.0, vF.y));
+    if (!house && !curtain) wall *= 1.0 + 0.16 * smoothstep(H - 0.42, H - 0.38, vF.y);
+
+    // Tinted glass, each building its own.
+    vec3 tone = s3 < 0.3 ? vec3(0.62, 0.75, 0.76) : s3 < 0.55 ? vec3(0.72, 0.76, 0.8) : s3 < 0.75 ? vec3(0.62, 0.68, 0.75) : s3 < 0.9 ? vec3(0.66, 0.58, 0.47) : vec3(0.52, 0.66, 0.62);
+    if (curtain) wall = mix(tone * 0.09 + wall * 0.12, vec3(0.3, 0.31, 0.32), (1.0 - smoothstep(0.03 - w.x, 0.03 + w.x, min(f.x, 1.0 - f.x))) * (1.0 - far) * 0.8);
+
+    // Frames, sills and the shadow under the lintel.
+    vec2 q = min(f - lo, hi - f) * cell;
+    float rim = min(q.x, q.y), px = max(w.x * cell.x, w.y * cell.y);
+    if (!curtain && len > 1.5) {
+      float frame = smoothstep(-0.09 - px, -0.09, rim) * (1.0 - smoothstep(0.0, px, rim)) * (1.0 - far) * step(0.001, roomy * (glass + step(rim, 0.0)));
+      if (!(house && hash21(id + seed * 91.0) < 0.3 && !door)) wall = mix(wall, house ? vec3(0.72, 0.71, 0.68) : vec3(0.16, 0.16, 0.165), frame * detail * 0.85);
+    }
+    vec2 pane = vec2(ribbon || curtain ? f.x : fract((f.x - lo.x) / (hi.x - lo.x) * (shop ? 3.0 : 2.0)), 0.5);
+    float bar = (ribbon || curtain) ? 0.0 : (1.0 - smoothstep(0.012, 0.012 + 2.5 * w.x, min(pane.x, 1.0 - pane.x))) * detail * step(0.0, rim);
+    if (shop) {
+      // A board over the shop window in the colour of the shop.
+      float board = smoothstep(0.76, 0.76 + w.y, f.y) * (1.0 - smoothstep(0.93, 0.93 + w.y, f.y)) * step(0.05, f.x) * step(f.x, 0.95) * step(0.4, hash21(id + seed * 13.0));
+      vec3 paint = mix(vec3(0.1, 0.12, 0.13), 0.12 + 0.3 * vec3(hash21(id + 3.1 + seed), hash21(id + 7.7 + seed), hash21(id + 9.3 + seed)), 0.6);
+      wall = mix(wall, paint, board * (1.0 - far));
+    }
+
+    // What the glass mirrors: sky, and a skyline along the horizon. No two panes hang quite true.
+    vec3 tilt = (vec3(hash21(id + seed * 7.0), hash21(id + seed * 17.0), hash21(id + seed * 27.0)) - 0.5) * 0.035 * detail;
+    vec3 rd = reflect(eye, normalize(wn + tilt));
+    float az = atan(rd.x, rd.z) * 9.0;
+    float skyline = 0.04 + 0.3 * hash21(vec2(floor(az), 3.0)) * hash21(vec2(floor(az * 2.3), 5.0));
+    vec3 up = skyColor(vec3(rd.x, abs(rd.y), rd.z));
+    up = mix(up, vec3(dot(up, vec3(0.3, 0.5, 0.2))), 0.4);
+    vec3 mirror = mix(uHorizon * vec3(0.3, 0.29, 0.27), up, smoothstep(skyline - 0.006, skyline + 0.012, rd.y));
+    float fres = (curtain ? 0.3 : 0.09) + (curtain ? 0.7 : 0.91) * pow(1.0 - clamp(abs(dot(eye, wn)), 0.0, 1.0), 5.0);
+    if (curtain) mirror *= tone;
+
+    // A room behind every window: walls, floor and ceiling found by one ray against a box.
+    float rw = curtain || ribbon ? cell.x * 3.0 : cell.x;
+    vec3 ray = vec3(dot(eye, vec3(wn.z, 0.0, -wn.x)), eye.y, max(0.02, -dot(eye, wn)));
+    vec2 room = vec2(floor(vF.x / rw), id.y);
+    vec3 at = vec3(vF.x - room.x * rw, f.y * cell.y, 0.0);
+    vec3 size = vec3(rw, cell.y, shop ? 8.0 : 4.6);
+    vec3 far3 = (mix(vec3(0.0), size, step(0.0, ray)) - at) / (sign(ray) * max(abs(ray), vec3(1e-4)));
+    float hitAt = min(far3.x, min(far3.y, far3.z));
+    vec3 hit = at + ray * hitAt;
+    float r = hash21(room + floor(seed * 977.0) + len);
+    vec3 inside = vec3(0.52, 0.5, 0.46) * (0.75 + 0.4 * fract(r * 31.0));
+    if (hitAt == far3.y) inside = ray.y > 0.0 ? vec3(0.7) : vec3(0.24, 0.21, 0.18);
+    else if (hit.y < 1.0 + fract(r * 17.0) * 0.8 && hitAt == far3.z && fract(hit.x * 0.6 + r * 9.0) < 0.6) inside *= 0.45;
+    float panel = hitAt == far3.y && ray.y > 0.0 ? step(0.3, fract(hit.z / 2.4)) * step(fract(hit.z / 2.4), 0.55) * step(0.25, fract(hit.x / 2.0)) * step(fract(hit.x / 2.0), 0.75) : 0.0;
+    float depth = exp(-hit.z * 0.34);
+    float drawn = fract(r * 71.0) < 0.45 && !shop ? 0.25 + 0.6 * fract(r * 113.0) : 0.0;
+    float blind = step(1.0 - drawn, (f.y - lo.y) / (hi.y - lo.y)) * step(0.01, drawn) * (curtain ? 0.5 : 1.0);
+    vec3 slats = vec3(0.6, 0.58, 0.53) * (0.8 + 0.2 * smoothstep(0.2, 0.5, fract(vF.y / 0.06) * fine + 0.5 * (1.0 - fine)));
+    float open = shop ? 0.9 : curtain ? 0.45 : 0.75;
+    vec3 day = mix(inside * depth * 0.24, slats * 0.35, blind) * open * mix(1.0, 0.6, far);
+    vec3 pane3 = mix(vec3(0.045, 0.05, 0.055), day, detail);
+    float shade = mix(1.0, 0.35 + 0.65 * smoothstep(0.0, 0.4, (hi.y - f.y) * cell.y), detail * (curtain ? 0.0 : 1.0));
+
+    diffuseColor.rgb = mix(wall, pane3 * 0.6 * shade, glass);
+    if (door) diffuseColor.rgb = mix(wall, mix(vec3(0.3, 0.08, 0.06), vec3(0.09, 0.14, 0.18), s3), glass);
+    else {
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14), bar * glass);
+      // Spandrels of a curtain wall are glass too.
+      float shiny = curtain ? mix(glass, 1.0, 0.8 * roomy) : glass * (1.0 - bar);
+      totalEmissiveRadiance += mirror * fres * shiny * (curtain ? 0.95 : 0.75) * (1.0 - 0.5 * uNight) * mix(shade, 1.0, 0.4);
+      totalEmissiveRadiance += day * uHorizon * 0.5 * glass * (1.0 - uNight) * detail;
+
+      float share = (house ? 0.42 : tower ? 0.3 : 0.24) * (0.35 + 1.3 * fract(seed * 57.0));
+      // Offices empty floor by floor.
+      if (!house && hash21(vec2(id.y, floor(seed * 331.0))) < 0.35) share *= 0.25;
+      if (shop) share = 0.8;
+      float on = mix(step(1.0 - share, r), share, far) * smoothstep(0.15, 0.75, uNight);
+      vec3 lamp = mix(vec3(1.0, 0.66, 0.32), vec3(0.95, 0.9, 0.78), fract(r * 7.3) * (house ? 0.3 : 0.9));
+      vec3 lit = mix(inside * (0.5 + 0.7 * depth) + panel * 1.6, slats * 0.9, blind);
+      totalEmissiveRadiance += lamp * on * glass * (1.0 - bar) * (0.35 + 0.6 * fract(r * 13.7)) * mix(vec3(0.75), lit * 1.5, detail);
+    }
+  } else {
+    // Roofs: patches, puddle stains and dust.
+    vec2 p = vW.xz;
+    float px = max(length(dFdx(p)), length(dFdy(p)));
+    p += uShift;
+    diffuseColor.rgb *= 0.66 + 0.24 * vn(p * 0.09) + 0.14 * vn(p.yx * 0.41) + (vn(p * 3.0) - 0.5) * 0.12 * (1.0 - smoothstep(0.1, 0.4, px));
   }
 `;
 
@@ -207,9 +318,9 @@ export function skyPass(): THREE.Mesh {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   const m = new THREE.ShaderMaterial({
-    uniforms: { ...shared, uInverse: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() }, uGap: { value: 0.01 } },
+    uniforms: { ...shared, uInverse: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() }, uGap: { value: 0.01 }, uLand: { value: new THREE.Color() } },
     vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: `varying vec2 vP; uniform mat4 uInverse; uniform vec3 uEye; uniform float uGap; ${HAZE}
+    fragmentShader: `varying vec2 vP; uniform mat4 uInverse; uniform vec3 uEye; uniform float uGap; uniform vec3 uLand; ${HAZE}
       void main(){
         vec4 q = uInverse * vec4(vP, 0.5, 1.0);
         vec3 d = normalize(q.xyz / q.w - uEye);
@@ -224,8 +335,11 @@ export function skyPass(): THREE.Mesh {
           col += vec3(0.85, 0.9, 1.0) * pt * smoothstep(0.7, 1.0, uNight) * smoothstep(0.02, 0.25, d.y) * (0.4 + 0.6 * fract(star * 91.0));
         } else {
           // MapLibre stops drawing ground at 85% of the way to the horizon.
-          a = max(hazeAt(uEye.y / max(1e-5, -d.y)), smoothstep(-uGap * 1.7, -uGap * 1.05, d.y));
-          col = skyColor(normalize(vec3(d.x, 0.02, d.z)));
+          float haze = hazeAt(uEye.y / max(1e-5, -d.y));
+          float gap = smoothstep(-uGap * 1.7, -uGap * 1.05, d.y);
+          a = max(haze, gap);
+          // Past that edge the land goes on in its average colour until the haze takes it.
+          col = mix(uLand, skyColor(normalize(vec3(d.x, 0.02, d.z))), mix(1.0, haze, gap));
         }
         gl_FragColor = vec4(sRGBTransferOETF(vec4(col, 1.0)).rgb, a);
       }`,
@@ -323,6 +437,17 @@ const GROUND = /* glsl */ `
     #else
       a = 1.0 - turf;
     #endif
+  } else if (k == 8.0) {
+    // Paving around buildings and on platforms: u and v are plain ground coordinates.
+    g = vec3(0.43, 0.42, 0.39) * (0.84 + 0.2 * big + 0.1 * mid) * (0.94 + 0.12 * grain);
+    vec2 cell = vec2(u, v) / 3.0;
+    vec2 w = fwidth(cell) * 0.7 + 0.002;
+    vec2 j = smoothstep(w, w * 2.0, abs(fract(cell) - 0.5));
+    g *= 1.0 - 0.2 * close * (1.0 - j.x * j.y);
+  } else if (k == 9.0) {
+    g = vec3(0.135, 0.134, 0.132) * (0.78 + 0.34 * big + 0.16 * mid) * (0.86 + 0.28 * grain);
+    float crack = abs(vn(wp * 0.8 + vn(wp * 3.0) * 0.5) - 0.5);
+    g *= 1.0 - 0.25 * close * (1.0 - smoothstep(0.004, 0.02, crack));
   } else if (k == 6.0) g = vec3(0.47, 0.455, 0.42);
   else if (k == 4.0) {
     g = vec3(0.23, 0.205, 0.18) * (0.6 + 0.5 * mid + 0.55 * grain);
@@ -351,6 +476,10 @@ const GROUND = /* glsl */ `
     if (k == 14.0) {
       float t = u / 1.15, w = fwidth(t) + 0.002;
       a *= mix(smoothstep(0.0, w, 0.27 - abs(fract(t) - 0.5)), 0.5, smoothstep(0.4, 1.0, w));
+    }
+    if (k == 15.0) {
+      float t = v / 2.7, w = fwidth(t) + 0.002;
+      a *= mix(smoothstep(0.0, w, 0.02 - abs(fract(t - 0.35) - 0.5)), 0.05, smoothstep(0.3, 1.0, w));
     }
     if (k >= 20.0) {
       vec2 p = vec2(u - hw, v);
@@ -401,8 +530,12 @@ export function turfMaterial(): THREE.ShaderMaterial {
       void main(){
         vec2 p = vW.xz + uShift; float d = distance(vW, cameraPosition);
         float near = 1.0 - smoothstep(20.0, 120.0, d);
-        float n = vn(p * 0.021) * 0.5 + vn(p * 0.09) * 0.3 + vn(p * 0.45) * 0.2;
-        float blades = mix(0.5, hash21(floor(p * 16.0)) * 0.5 + vn(p * 3.1) * 0.5, near);
+        // Each layer of noise is turned, so that no grid shows. Detail finer than a pixel is left out.
+        mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+        vec2 p2 = turn * p, p3 = turn * p2, p4 = turn * p3;
+        float px = max(length(dFdx(p)), length(dFdy(p)));
+        float n = vn(p * 0.021) * 0.4 + vn(p2 * 0.057) * 0.25 + mix(0.5, vn(p3 * 0.23), 1.0 - smoothstep(1.0, 3.0, px)) * 0.2 + mix(0.5, vn(p4 * 0.7), 1.0 - smoothstep(0.35, 1.0, px)) * 0.15;
+        float blades = 0.5 + (vn(p2 * 3.1) - 0.5) * 0.6 * near * (1.0 - smoothstep(0.08, 0.25, px)) + (vn(p3 * 17.0) - 0.5) * 0.7 * near * (1.0 - smoothstep(0.015, 0.045, px));
         float m = 0.78 + 0.34 * n + 0.2 * (blades - 0.5);
         vec3 tone = mix(vec3(1.03, 1.0, 0.9), vec3(0.93, 1.02, 0.9), vn(p * 0.013 + 7.0));
         gl_FragColor = vec4(mix(vec3(1.0), tone * m, 1.0 - hazeAt(d)) , 1.0);
@@ -431,6 +564,30 @@ export function lampMaterial(): THREE.ShaderMaterial {
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+  });
+}
+
+/** Headlights on the road ahead of a vehicle. */
+export function beamMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: shared,
+    vertexShader: `varying vec2 vP; varying vec3 vW;
+      void main(){ vP = uv; vW = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
+    fragmentShader: `varying vec2 vP; varying vec3 vW; ${HAZE}
+      void main(){
+        // Two lamps, each a cone that widens and fades with distance.
+        float x = vP.x, spread = 0.09 + x * 0.26;
+        float a = exp(-pow((vP.y - 0.41 + x * 0.05) / spread, 2.0)) + exp(-pow((vP.y - 0.59 - x * 0.05) / spread, 2.0));
+        float l = a * smoothstep(0.0, 0.12, x) * pow(1.0 - x, 1.7) * 0.34;
+        gl_FragColor = vec4(vec3(1.0, 0.93, 0.8) * l * smoothstep(0.2, 0.8, uNight) * (1.0 - hazeAt(distance(vW, cameraPosition))), 1.0);
+      }`,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -16,
   });
 }
 

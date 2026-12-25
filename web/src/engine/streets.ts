@@ -2,10 +2,11 @@
  * Turns a street tile into geometry. Runs in the city worker. Metres from the tile's north-west corner:
  * x east, y up, z south. "Right" is always the right-hand side of someone travelling along the line.
  */
+import earcut from 'earcut';
 import { FLAG, KLASS, ROAD_UNITS, signalCross, type RoadTile, type TileEdge } from '../../../shared/roads.ts';
 
 /** What a piece of ground is made of. The ground shader paints accordingly. */
-export const KIND = { walk: 0, asphalt: 1, concrete: 2, dirt: 3, ballast: 4, slab: 5, kerb: 6, paving: 7, white: 10, whiteDash: 11, yellow: 12, yellowDash: 13, zebra: 14, arrow: 20 } as const;
+export const KIND = { walk: 0, asphalt: 1, concrete: 2, dirt: 3, ballast: 4, slab: 5, kerb: 6, paving: 7, plaza: 8, lot: 9, white: 10, whiteDash: 11, yellow: 12, yellowDash: 13, zebra: 14, stalls: 15, arrow: 20 } as const;
 
 export interface Surface {
   position: Float32Array;
@@ -35,6 +36,8 @@ export interface Streets {
   signs: Float32Array;
   /** x, y, z, heading for each bus stop. */
   poles: Float32Array;
+  /** x, z, heading, seed for each parked car. */
+  parked: Float32Array;
 }
 
 export interface P3 {
@@ -124,6 +127,12 @@ export function decode(tile: RoadTile, size: number): Line[] {
   });
 }
 
+/** Everything to look out for: the lines of this tile and those that reach in from the ones around it. */
+export function surroundings(tile: RoadTile, size: number, lines = decode(tile, size)): Finder {
+  const more = decode({ ...tile, e: (tile.n ?? []).map(([k, flags, hw, pts]): TileEdge => [k, flags, 0, 0, 0, hw, 0, 0, 0, 0, 0, 0, pts]) }, size);
+  return new Finder(lines.concat(more));
+}
+
 function prepare(e: TileEdge, p: P3[]): Line {
   const cum = [0];
   for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i].x - p[i - 1].x, p[i].z - p[i - 1].z));
@@ -149,8 +158,10 @@ export class Finder {
   constructor(lines: Line[]) {
     for (const l of lines) for (let i = 1; i < l.p.length; i++) {
       const a = l.p[i - 1], b = l.p[i];
-      const x0 = Math.floor((Math.min(a.x, b.x) - l.hw) / Finder.C), x1 = Math.floor((Math.max(a.x, b.x) + l.hw) / Finder.C);
-      const y0 = Math.floor((Math.min(a.z, b.z) - l.hw) / Finder.C), y1 = Math.floor((Math.max(a.z, b.z) + l.hw) / Finder.C);
+      // Callers ask for some room beside the road as well.
+      const r = l.hw + 2.5;
+      const x0 = Math.floor((Math.min(a.x, b.x) - r) / Finder.C), x1 = Math.floor((Math.max(a.x, b.x) + r) / Finder.C);
+      const y0 = Math.floor((Math.min(a.z, b.z) - r) / Finder.C), y1 = Math.floor((Math.max(a.z, b.z) + r) / Finder.C);
       if ((x1 - x0) * (y1 - y0) > 3000) continue;
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
         const k = x * 4001 + y;
@@ -181,14 +192,73 @@ const at = (l: Line, d: number): { x: number; y: number; z: number; nx: number; 
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, nx: -(b.z - a.z) / g, nz: (b.x - a.x) / g };
 };
 
-export function pave(tile: RoadTile, size: number, stops: [number, number][]): { streets: Streets; lines: Line[]; find: Finder } {
+type Ring = { x: number; z: number }[];
+
+export function within(ring: Ring, x: number, z: number): boolean {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if (a.z > z !== b.z > z && x < a.x + ((z - a.z) * (b.x - a.x)) / (b.z - a.z)) hit = !hit;
+  }
+  return hit;
+}
+
+/** Pushes every edge of a ring outwards by the same distance. */
+export function grown(ring: Ring, by: number): Ring {
+  let sum = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) sum += ring[j].x * ring[i].z - ring[i].x * ring[j].z;
+  const s = sum > 0 ? 1 : -1;
+  return ring.map((p, i) => {
+    const a = ring[(i + ring.length - 1) % ring.length], b = ring[(i + 1) % ring.length];
+    const la = Math.hypot(p.x - a.x, p.z - a.z) || 1, lb = Math.hypot(b.x - p.x, b.z - p.z) || 1;
+    const nx = ((p.z - a.z) / la + (b.z - p.z) / lb) * s, nz = (-(p.x - a.x) / la - (b.x - p.x) / lb) * s;
+    const l = Math.hypot(nx, nz);
+    if (l < 0.3) return p;
+    const m = by / Math.max(0.6, l / 2) / l;
+    return { x: p.x + nx * m, z: p.z + nz * m };
+  });
+}
+
+/** `yards` are the outlines of larger buildings, which stand on paving rather than on grass. */
+export function pave(tile: RoadTile, size: number, stops: [number, number][], yards: Ring[] = []): { streets: Streets; lines: Line[]; find: Finder } {
   const lines = decode(tile, size);
-  const find = new Finder(lines);
+  const find = surroundings(tile, size, lines);
   const flat = [new Strip(), new Strip(), new Strip()];
   const high = [new Strip(), new Strip(), new Strip()];
   const solid = new Body();
   const town = tile.urban > 45;
   const core = tile.urban > 230;
+
+  const sheet = (ring: Ring, kind: number, coat: number) => {
+    const s = flat[coat];
+    const i = ring.map((p) => s.vertex(p.x, 0, p.z, p.x, p.z, kind, 0));
+    const t = earcut(ring.flatMap((p) => [p.x, p.z]));
+    for (let k = 0; k < t.length; k += 3) s.tri(i[t[k]], i[t[k + 1]], i[t[k + 2]]);
+  };
+  if (town) for (const y of yards) sheet(grown(y, core ? 7 : 2.4), KIND.plaza, 0);
+  const lots: { ring: Ring; x0: number; x1: number; z0: number; z1: number }[] = [];
+  const platforms: { ring: Ring; y: number }[] = [];
+  for (const [kind, closed, h, pts] of tile.a ?? []) {
+    let x = 0, z = 0;
+    let ring: Ring = [];
+    for (let i = 0; i < pts.length; i += 2) ring.push({ x: ((x += pts[i]) * size) / ROAD_UNITS, z: ((z += pts[i + 1]) * size) / ROAD_UNITS });
+    if (kind === 0) {
+      sheet(ring, KIND.lot, 0);
+      const xs = ring.map((p) => p.x), zs = ring.map((p) => p.z);
+      lots.push({ ring, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) });
+      continue;
+    }
+    if (!closed) {
+      // Mapped as a line: give it the width of a narrow platform.
+      const side = (s: number) => ring.map((p, i) => {
+        const a = ring[Math.max(0, i - 1)], b = ring[Math.min(ring.length - 1, i + 1)];
+        const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        return { x: p.x + (-(b.z - a.z) / l) * s, z: p.z + ((b.x - a.x) / l) * s };
+      });
+      ring = [...side(1.5), ...side(-1.5).reverse()];
+    }
+    platforms.push({ ring, y: h / 100 });
+  }
 
   /** A strip between two distances to the right of the line, from a to b metres along it. */
   const strip = (l: Line, coat: number, r0: number, r1: number, kind: number, a = 0, b = l.len, own?: { hw: number; v0: number }) => {
@@ -365,7 +435,7 @@ export function pave(tile: RoadTile, size: number, stops: [number, number][]): {
         const r = side * (hw + 0.8);
         const x = o.x + o.nx * r, z = o.z + o.nz * r;
         if (x < 0 || z < 0 || x >= size || z >= size) continue;
-        if (find.some(x, z, (q, y, e) => e !== l && q < e.hw + 0.4 && Math.abs(y - o.y) < 3)) continue;
+        if (find.some(x, z, (q, y, e) => e !== l && q < e.hw + 0.6 && y - o.y > -3 && y - o.y < 9.5)) continue;
         lamps.push(x, o.y, z, Math.atan2(-o.nx * side, o.nz * side), k === KLASS.street ? 1.6 : 2.6);
       }
     }
@@ -396,12 +466,119 @@ export function pave(tile: RoadTile, size: number, stops: [number, number][]): {
     }
     for (let d = 20; d < l.len; d += 40) {
       const o = at(l, d);
-      const r = [2.55, -2.55, 3.4, -3.4].find((s) => !find.some(o.x + o.nx * s, o.z + o.nz * s, (q, y, e) => e !== l && q < (e.k >= KLASS.rail ? 1.9 : e.hw + 0.3) && Math.abs(y - o.y) < 3));
+      const r = [2.55, -2.55, 3.4, -3.4].find((s) => !find.some(o.x + o.nx * s, o.z + o.nz * s, (q, y, e) => e !== l && q < (e.k >= KLASS.rail ? 1.9 : e.hw + 0.3) && y - o.y > -3 && y - o.y < 8));
       if (r === undefined) continue;
       const ux = o.nz, uz = -o.nx;
       solid.box(o.x + o.nx * r, o.z + o.nz * r, o.y, o.y + 7.4, ux, uz, 0.11, 0.11, POLE);
       const s = r / 2;
       for (const y of [5.75, 6.75]) solid.box(o.x + o.nx * s, o.z + o.nz * s, o.y + y, o.y + y + 0.07, ux, uz, 0.035, Math.abs(r) / 2, POLE);
+    }
+  }
+
+  for (const { ring, y } of platforms) platform(ring, y);
+
+  /** Raised slab with a yellow edge along the track and a canopy over the middle. */
+  function platform(raw: Ring, base: number) {
+    const ring: Ring = [];
+    raw.forEach((a, i) => {
+      const b = raw[(i + 1) % raw.length];
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 8));
+      for (let k = 0; k < n; k++) ring.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+    });
+    // Mapped outlines are sometimes a foot off. No platform may reach into a passing train.
+    const track = (x: number, z: number, reach: number) => {
+      let best = { d: reach, x: 0, z: 0 };
+      find.some(x, z, (d, _, l) => {
+        if (l.k < KLASS.rail || d >= best.d) return false;
+        for (let i = 1; i < l.p.length; i++) {
+          const a = l.p[i - 1], b = l.p[i];
+          const dx = b.x - a.x, dz = b.z - a.z;
+          const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+          const px = a.x + dx * t, pz = a.z + dz * t;
+          const q = Math.hypot(x - px, z - pz);
+          if (q < best.d) best = { d: q, x: px, z: pz };
+        }
+        return false;
+      });
+      return best.d < reach ? best : null;
+    };
+    for (const p of ring) {
+      const t = track(p.x, p.z, 1.62);
+      if (t && t.d > 0.4) {
+        p.x = t.x + ((p.x - t.x) / t.d) * 1.62;
+        p.z = t.z + ((p.z - t.z) / t.d) * 1.62;
+      }
+    }
+    const top = base + 0.38;
+    const s = high[0];
+    const vs = ring.map((p) => s.vertex(p.x, top, p.z, p.x, p.z, KIND.plaza, 0));
+    const tri = earcut(ring.flatMap((p) => [p.x, p.z]));
+    for (let k = 0; k < tri.length; k += 3) s.tri(vs[tri[k]], vs[tri[k + 1]], vs[tri[k + 2]]);
+    const inner = grown(ring, -0.6);
+    ring.forEach((a, i) => {
+      const j = (i + 1) % ring.length, b = ring[j];
+      const l = Math.hypot(b.x - a.x, b.z - a.z);
+      if (l < 0.05) return;
+      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+      const nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
+      const out = within(ring, mx + nx * 0.1, mz + nz * 0.1) ? -1 : 1;
+      solid.quad([a.x, base, a.z], [b.x, base, b.z], [b.x, top, b.z], [a.x, top, a.z], [nx * out, 0, nz * out], CONCRETE);
+      const t = track(mx, mz, 2.6);
+      if (!t || Math.abs(((t.x - mx) * nx + (t.z - mz) * nz) / t.d) < 0.8) return;
+      const c = inner[j], d = inner[i];
+      solid.quad([a.x, top + 0.012, a.z], [b.x, top + 0.012, b.z], [c.x, top + 0.012, c.z], [d.x, top + 0.012, d.z], [0, 1, 0], [222, 176, 38]);
+    });
+    // The long axis runs between the two points furthest apart.
+    let far = { d: 0, a: ring[0], b: ring[0] };
+    for (const a of raw) for (const b of raw) {
+      const d = Math.hypot(a.x - b.x, a.z - b.z);
+      if (d > far.d) far = { d, a, b };
+    }
+    if (far.d < 32) return;
+    const ux = (far.b.x - far.a.x) / far.d, uz = (far.b.z - far.a.z) / far.d;
+    const across = (x: number, z: number): [number, number] | null => {
+      let lo = 0, hi = 0;
+      if (!within(ring, x, z)) return null;
+      while (hi < 9 && within(ring, x - uz * (hi + 0.25), z + ux * (hi + 0.25))) hi += 0.25;
+      while (lo > -9 && within(ring, x - uz * (lo - 0.25), z + ux * (lo - 0.25))) lo -= 0.25;
+      return [lo, hi];
+    };
+    const span = Math.min(46, far.d * 0.42);
+    for (let q = -span / 2; q < span / 2 - 3; q += 6) {
+      const x = (far.a.x + far.b.x) / 2 + ux * (q + 3), z = (far.a.z + far.b.z) / 2 + uz * (q + 3);
+      const w = across(x, z);
+      if (!w || w[1] - w[0] < 2) continue;
+      const mid = (w[0] + w[1]) / 2, half = Math.min(2.2, (w[1] - w[0]) / 2 - 0.45);
+      const cx = x - uz * mid, cz = z + ux * mid;
+      solid.box(cx, cz, top, top + 2.9, ux, uz, 0.09, 0.09, POLE);
+      solid.box(cx, cz, top + 2.9, top + 3.08, ux, uz, 3, half, [214, 212, 205]);
+      if (Math.round(q / 6) % 2) solid.box(cx + ux * 1.6, cz + uz * 1.6, top + 0.4, top + 0.48, ux, uz, 0.9, 0.24, [122, 84, 54]);
+    }
+  }
+
+  // Stalls on both sides of every aisle inside a car park, some of them taken.
+  const parked: number[] = [];
+  for (const l of lines) {
+    if (l.k !== KLASS.service || !lots.length || l.len < 14) continue;
+    const m = at(l, l.len / 2);
+    const lot = lots.find((o) => m.x > o.x0 && m.x < o.x1 && m.z > o.z0 && m.z < o.z1 && within(o.ring, m.x, m.z));
+    if (!lot || Math.hypot(l.p[0].x - l.p[l.p.length - 1].x, l.p[0].z - l.p[l.p.length - 1].z) < l.len * 0.9) continue;
+    const seed = Math.abs(Math.sin(m.x * 12.9898 + m.z * 78.233));
+    const full = 0.25 + seed * 0.5;
+    for (const side of [-1, 1]) for (let d = 5; d + 8.1 < l.len - 4; d += 8.1) {
+      const o = at(l, d + 4.05);
+      const free = [-3.6, 0, 3.6].every((e) => {
+        const x = o.x + o.nx * side * (l.hw + 4.9) + o.nz * e, z = o.z + o.nz * side * (l.hw + 4.9) - o.nx * e;
+        return within(lot.ring, x, z) && !find.some(x, z, (q, _, r) => r !== l && q < r.hw + 0.5);
+      });
+      if (!free) continue;
+      strip(l, 2, side * l.hw, side * (l.hw + 5.1), KIND.stalls, d, d + 8.1);
+      for (let i = 0; i < 3; i++) {
+        const r = Math.abs(Math.sin((d + i * 2.7) * 91.7 + side * 3.1 + m.x) * 43758.5453) % 1;
+        if (r > full || parked.length > 4 * 1100) continue;
+        const c = at(l, d + 1.35 + i * 2.7);
+        parked.push(c.x + c.nx * side * (l.hw + 2.7), c.z + c.nz * side * (l.hw + 2.7), Math.atan2(c.nx, -c.nz) + (r * 97 % 1 < 0.7 ? 0 : Math.PI) + (side < 0 ? Math.PI : 0), (r * 977) % 1);
+      }
     }
   }
 
@@ -488,7 +665,7 @@ export function pave(tile: RoadTile, size: number, stops: [number, number][]): {
         // The mast stands across the junction, on the right of the driver who waits for it.
         const ex = -a.dx, ez = -a.dz, rx = -ez, rz = ex;
         const x = X + ex * (reach + 1) + rx * (a.hw + 1.4), z = Z + ez * (reach + 1) + rz * (a.hw + 1.4);
-        if (find.some(x, z, (d, h, l) => l.k < KLASS.rail && d < l.hw + 0.2 && Math.abs(h - y) < 3)) continue;
+        if (find.some(x, z, (d, h, l) => d < l.hw + 0.2 && h - y > -3 && h - y < 7)) continue;
         signals.push(x, y, z, Math.atan2(ex, -ez), oneway ? a.hw * 1.5 : a.hw + 0.6, Math.max(1, Math.min(4, Math.round((oneway ? a.hw * 2 : a.hw) / 3.6))), seed, signalCross(axis / 1000, a.a) ? 1 : 0);
       }
     }
@@ -537,6 +714,6 @@ export function pave(tile: RoadTile, size: number, stops: [number, number][]): {
 
   return {
     lines, find,
-    streets: { flat: flat.map((s) => s.done()), high: high.map((s) => s.done()), solid: solid.done(), lamps: new Float32Array(lamps), signals: new Float32Array(signals), signs: new Float32Array(signs), poles: new Float32Array(poles) },
+    streets: { flat: flat.map((s) => s.done()), high: high.map((s) => s.done()), solid: solid.done(), lamps: new Float32Array(lamps), signals: new Float32Array(signals), signs: new Float32Array(signs), poles: new Float32Array(poles), parked: new Float32Array(parked) },
   };
 }

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { CYCLE } from '../../../shared/roads.ts';
 import { GLOW, Kit, type Coat } from './kit.ts';
+import { plain } from './instances.ts';
 import { material } from './light.ts';
+import { car, pickup } from './models.ts';
 
 const GALV: Coat = { c: '#8d9396' };
 const BLACK: Coat = { c: '#1b1c1d' };
@@ -78,6 +80,9 @@ function shelter(): Kit {
   return k;
 }
 
+/** What people in Texas drive: mostly white, black, silver and grey. */
+const PAINT = ['#eceded', '#eceded', '#17181a', '#8f9497', '#5a5f63', '#b9bdbf', '#7a1f23', '#1f3a63', '#eceded', '#3a3d40', '#c8b996'].map(plain);
+
 const cache = new Map<string, THREE.BufferGeometry>();
 const built = (name: string, make: () => Kit) => {
   let g = cache.get(name);
@@ -87,11 +92,11 @@ const built = (name: string, make: () => Kit) => {
 let paint: THREE.MeshLambertMaterial | null = null;
 
 /** Instanced street furniture for one tile. `step` numbers per item; x, y, z and heading come first. */
-export function furniture(lamps: Float32Array, signals: Float32Array, signs: Float32Array, poles: Float32Array): THREE.InstancedMesh[] {
+export function furniture(lamps: Float32Array, signals: Float32Array, signs: Float32Array, poles: Float32Array, parked: Float32Array): THREE.InstancedMesh[] {
   paint ??= material('model');
   const out: THREE.InstancedMesh[] = [];
   const m = new THREE.Matrix4();
-  const add = (name: string, make: () => Kit, list: { x: number; y: number; z: number; h: number; phase?: number }[], shadow = true) => {
+  const add = (name: string, make: () => Kit, list: { x: number; y: number; z: number; h: number; phase?: number; paint?: THREE.Color }[], shadow = true) => {
     if (!list.length) return;
     const g = built(name, make).clone();
     const tint = new Float32Array(list.length * 3);
@@ -100,7 +105,8 @@ export function furniture(lamps: Float32Array, signals: Float32Array, signs: Flo
       // Headings are compass angles. Models point along x.
       m.makeRotationY(Math.PI / 2 - o.h).setPosition(o.x, o.y, o.z);
       mesh.setMatrixAt(i, m);
-      tint[i * 3] = o.phase ?? 1;
+      if (o.paint) o.paint.toArray(tint, i * 3);
+      else tint[i * 3] = o.phase ?? 1;
     });
     g.setAttribute('tint', new THREE.InstancedBufferAttribute(tint, 3));
     mesh.castShadow = shadow;
@@ -114,5 +120,16 @@ export function furniture(lamps: Float32Array, signals: Float32Array, signs: Flo
   const seats = (r: { x: number; z: number }) => Math.abs(Math.round(r.x * 3 + r.z * 7)) % 3 === 0;
   add('pole', busStop, rows(poles, 4).filter((r) => !seats(r)), false);
   add('shelter', shelter, rows(poles, 4).filter(seats));
+  const cars = Array.from({ length: parked.length / 4 }, (_, i) => {
+    const s = parked[i * 4 + 3];
+    return { x: parked[i * 4], y: 0, z: parked[i * 4 + 1], h: parked[i * 4 + 2], paint: PAINT[Math.floor(s * 31) % PAINT.length], big: s > 0.55 };
+  });
+  const off = (make: () => Kit) => () => {
+    const k = make();
+    k.dark();
+    return k;
+  };
+  add('parked', off(car), cars.filter((c) => !c.big));
+  add('parkedBig', off(pickup), cars.filter((c) => c.big));
   return out;
 }

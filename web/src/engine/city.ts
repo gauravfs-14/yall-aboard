@@ -92,6 +92,7 @@ export class City {
   readonly group = new THREE.Group();
   private tiles = new Map<string, Loaded>();
   private asked = new Set<string>();
+  private failed = new Set<string>();
   private workers: Worker[];
   private next = 0;
   private url: string | null = null;
@@ -174,7 +175,7 @@ export class City {
 
   private request(x: number, y: number) {
     const key = `${x}/${y}`;
-    if (this.tiles.has(key) || this.asked.has(key) || this.asked.size > 6 || !this.url || !this.stops) return;
+    if (this.tiles.has(key) || this.asked.has(key) || this.failed.has(key) || this.asked.size > 6 || !this.url || !this.stops) return;
     this.asked.add(key);
     const lon = lonOf((x + 0.5) / N);
     const lat = latOf((y + 0.5) / N);
@@ -192,9 +193,9 @@ export class City {
   private receive(t: CityTile | { key: string; error: string }) {
     this.asked.delete(t.key);
     if ('error' in t) {
-      // Remember it as empty for now, so a missing tile is not requested sixty times a second.
-      setTimeout(() => this.asked.delete(t.key), 10_000);
-      this.asked.add(t.key);
+      // Leave it alone for a while, so a missing tile is not requested sixty times a second.
+      this.failed.add(t.key);
+      setTimeout(() => this.failed.delete(t.key), 8000);
       return;
     }
     const [x, y] = t.key.split('/').map(Number);
@@ -220,7 +221,7 @@ export class City {
       m.renderOrder = -5;
       group.add(m);
     }
-    const { flat, high, solid, lamps: posts, signals, signs, poles } = t.streets;
+    const { flat, high, solid, lamps: posts, signals, signs, poles, parked } = t.streets;
     const layer = (p: Surface, mat: THREE.Material, order: number) => {
       if (!p.index.length) return;
       const g = new THREE.BufferGeometry();
@@ -248,7 +249,7 @@ export class City {
       m.castShadow = m.receiveShadow = true;
       group.add(m);
     }
-    const small = furniture(posts, signals, signs, poles);
+    const small = furniture(posts, signals, signs, poles, parked);
     if (small.length) group.add(...small);
     const lamps: THREE.Object3D[] = [];
     if (posts.length) {
