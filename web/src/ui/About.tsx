@@ -61,6 +61,9 @@ export function About({ open, onClose }: { open: boolean; onClose: () => void })
         <p>
           Data provided by VIA Metropolitan Transit. Data is provided by permission of The Metropolitan Transit Authority of Harris County, Texas. Agency data has been modified: routes are moved onto mapped roads and tracks, and names are shortened.
         </p>
+        <p>
+          Made by {a('https://www.gaurabchhetri.com.np', 'Gaurab Chhetri')}. {a('https://github.com/gauravfs-14/yall-aboard', 'Source code')}, free for personal use. The idea comes from {a('https://ovnl.matttimmermans.com', 'OVNL')} by Matt Timmermans.
+        </p>
         <button className="solid" onClick={onClose}>
           Close
         </button>

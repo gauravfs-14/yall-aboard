@@ -2,6 +2,8 @@
 
 Public transit, planes and highway traffic across Texas, moving on a 3D map. Pick any bus or train and ride along.
 
+**[Open the live map](https://yallaboard.gaurabchhetri.com.np)**
+
 ![Downtown Houston by day](docs/houston.jpg)
 
 | | |
@@ -14,6 +16,8 @@ Public transit, planes and highway traffic across Texas, moving on a 3D map. Pic
 Needs Node 22.18 or newer.
 
 ```sh
+git clone https://github.com/gauravfs-14/yall-aboard.git
+cd yall-aboard
 npm install
 npm run data     # downloads timetables and the map of Texas, then compiles both
 npm run build
@@ -28,7 +32,7 @@ Run `npm run data` again every few weeks. Agencies replace their timetables, and
 
 ## Put it online
 
-The public version runs on Cloudflare, without a server of its own. Visitors download the timetables and their browser works out where everything is, with the same code the Node server uses (`server/station.ts`). A small Worker (`cloud/relay.ts`) passes on the live feeds and keeps each for a few seconds, so the agencies get the same load however many people watch.
+[The public version](https://yallaboard.gaurabchhetri.com.np) runs on Cloudflare, without a server of its own. Visitors download the timetables and their browser works out where everything is, with the same code the Node server uses (`server/station.ts`). A small Worker (`cloud/relay.ts`) passes on the live feeds and keeps each for a few seconds, so the agencies get the same load however many people watch.
 
 ```sh
 npm run preview   # the cloud version on http://localhost:8788
@@ -36,6 +40,8 @@ npm run deploy    # to the address in wrangler.jsonc, after `npx wrangler login`
 ```
 
 Online, planes are refreshed every 90 seconds and glide along their course in between, because adsb.lol allows 500 requests a day without a key. A free key from them goes in with `npx wrangler secret put ADSB_KEY`.
+
+To host your own personal copy, first change `name` and `routes` in `wrangler.jsonc` to your own Worker name and domain.
 
 To refresh the timetables online, run `npm run data` and then `npm run deploy`.
 
@@ -85,8 +91,39 @@ web/src/ui/       signs, panels, timeline
 
 To add an agency, add an entry to `server/agencies.ts` and run `npm run data`.
 
-## Credits
+## Contributing
 
-Timetables from each agency. Streets, tracks and map © OpenStreetMap contributors (ODbL), through Geofabrik, OpenFreeMap and OpenMapTiles. Aircraft from adsb.fi and adsb.lol (ODbL), trains from Amtraker (ODC-By), traffic from TxDOT, relief from Terrain Tiles, state outline from the US Census Bureau.
+Found a bus in a field, a bridge at the wrong height or a feed that moved? [Open an issue](https://github.com/gauravfs-14/yall-aboard/issues) with the "Copy link" address or the map address, and the time. Pull requests are welcome. Run `npm run typecheck` and `npm test` first. Contributions fall under section 5 of the license.
 
-The idea comes from [OVNL](https://ovnl.matttimmermans.com) by Matt Timmermans, which does this for the Netherlands. This is a separate project with its own code, not affiliated with it or with any agency.
+## License
+
+[Y'all Aboard Personal Use License](LICENSE). In short, and the license itself is what counts:
+
+- **Allowed:** one person running, studying, changing and sharing it for free, for their own interest, with credit and under the same license.
+- **Not allowed without written permission:** commercial use, and any use by or for an organization. That includes companies, schools, universities, government, transit agencies and nonprofits.
+
+This makes the code source-available, not open source. To ask for permission, [open an issue](https://github.com/gauravfs-14/yall-aboard/issues).
+
+The license covers this project's own code, models and pictures. The data and libraries keep their own terms.
+
+## Data and credits
+
+| What | From | Terms |
+|---|---|---|
+| Streets and tracks | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Geofabrik](https://download.geofabrik.de/north-america/us/texas.html) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| Base map | [OpenFreeMap](https://openfreemap.org), [OpenMapTiles](https://openmaptiles.org) | [OpenFreeMap terms](https://openfreemap.org/tos/) |
+| Timetables, GPS | Each agency, addresses in [`server/agencies.ts`](server/agencies.ts) | Each agency's own |
+| Trains | [Amtraker](https://amtraker.com) | [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/) |
+| Planes | [adsb.lol](https://adsb.lol) online, [adsb.fi](https://adsb.fi) locally | ODbL 1.0, and personal non-commercial use |
+| Highway traffic | [TxDOT](https://its.txdot.gov) | Not stated |
+| Relief | [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) | See the link |
+| State outline | US Census Bureau | Public domain |
+| Typeface | [Overpass](https://github.com/RedHatOfficial/Overpass) | SIL Open Font License 1.1 |
+
+Data provided by VIA Metropolitan Transit. Data is provided by permission of The Metropolitan Transit Authority of Harris County, Texas. Agency data has been modified: routes are moved onto mapped roads and tracks, and names are shortened.
+
+The street data made from OpenStreetMap is itself under the ODbL. `npm run data` builds it, and the live site serves it as `/data/streets/{x}/{y}.gz` for zoom 14 tiles, with the format described in [`shared/roads.ts`](shared/roads.ts).
+
+The idea comes from [OVNL](https://ovnl.matttimmermans.com) by Matt Timmermans, which does this for the Netherlands. This is a separate project with its own code. It is not affiliated with OVNL or with any agency, and agency names are used only to say whose vehicles are shown.
+
+Made by [Gaurab Chhetri](https://www.gaurabchhetri.com.np).
