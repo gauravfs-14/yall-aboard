@@ -1,0 +1,44 @@
+{
+  "name": "yall-aboard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Texas public transport, live in 3D",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "data": "node server/compile.ts",
+    "dev": "node --watch-path=server --watch-path=shared server/index.ts & vite",
+    "build": "vite build",
+    "start": "NODE_ENV=production node server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@fontsource-variable/overpass": "^5.3.1",
+    "@hono/node-server": "^2.2.0",
+    "@mapbox/vector-tile": "^3.0.0",
+    "earcut": "^3.3.0",
+    "fflate": "^0.8.4",
+    "gtfs-realtime-bindings": "^2.2.0",
+    "hono": "^5.0.5",
+    "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
