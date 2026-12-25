@@ -31,9 +31,12 @@ export function About({ open, onClose }: { open: boolean; onClose: () => void })
           <b>Planes</b> broadcast their own position. <b>Highway speeds</b> and incidents come from TxDOT. The cars are drawn to match the measured speed, they are not real cars.
         </p>
         <p>
+          <b>Streets and tracks</b> come from OpenStreetMap: lanes, crossings, bridges, platforms and car parks. Routes are laid on them, so vehicles keep to their lane or rail. Traffic lights stand where they are mapped, but their timing is invented and buses do not wait for them. Parked cars are decoration.
+        </p>
+        <p>
           <b>Other days and hours</b> show the published timetable, without planes or traffic.
         </p>
-        <p>Vehicle models, liveries, windows and trees are illustrations. Not affiliated with any agency. Do not use this map to catch a bus you cannot miss.</p>
+        <p>Vehicle models, interiors, liveries, facades and trees are illustrations. The land is flat here, also where Texas is not. Not affiliated with any agency. Do not use this map to catch a bus you cannot miss.</p>
         <h3>Keys</h3>
         <dl>
           <dt>/</dt>

@@ -7,6 +7,7 @@ Public transit, planes and highway traffic across Texas, moving on a 3D map. Pic
 | | |
 |---|---|
 | ![Riding METRORail](docs/ride.jpg) | ![Austin at night](docs/austin-night.jpg) |
+| ![A bus in Austin](docs/bus.jpg) | ![Window seat on a plane](docs/window.jpg) |
 
 ## Run it
 
@@ -14,10 +15,12 @@ Needs Node 22.18 or newer.
 
 ```sh
 npm install
-npm run data     # downloads and compiles the timetables, one to two minutes
+npm run data     # downloads timetables and the map of Texas, then compiles both
 npm run build
 npm start        # http://localhost:8787
 ```
+
+The first `npm run data` downloads 730 MB of OpenStreetMap from Geofabrik. After that a run takes five to eight minutes. It needs up to 12 GB of memory and about 1 GB of disk. Downloads are kept in `data/cache`, timetables for a day and the map for 30 days.
 
 For development, `npm run dev` starts the server and Vite with hot reload on http://localhost:5173. `npm test` runs the tests and `npm run typecheck` the type checker.
 
@@ -41,8 +44,11 @@ Keys: `/` search, `R` ride or get off, `V` next view, `L` back to live, `Space` 
 | DART, METRO, Trinity Metro, Sun Metro, and the smaller agencies | The timetable only. They offer no open live feed that works without a key, so vehicles run exactly on schedule. |
 | Planes | Positions broadcast by the aircraft, from adsb.lol. Routes are looked up by flight number and can be out of date. |
 | Highways | Speeds and incidents from TxDOT. The cars match the measured speed but are not real cars. |
+| Streets and tracks | OpenStreetMap: lanes, crossings, signals, bridges, platforms, car parks. |
 
-Every vehicle panel says which kind it is. Vehicle models, liveries, windows and trees are illustrations.
+Every vehicle panel says which kind it is.
+
+Illustrated, not measured: vehicle models and interiors, liveries, facades, trees, parked cars, and the height of bridges, which is worked out from what they cross. Traffic lights stand where they are mapped, but their timing is invented and buses do not wait for them. The ground is flat close up.
 
 Two sources are unofficial and may stop working without notice: TxDOT's endpoints are the ones behind its own traffic site and are not documented, and Amtrak positions come through the community-run Amtraker. When one fails, that layer goes away and the rest carries on.
 
@@ -51,6 +57,8 @@ Not included: Corpus Christi, Brownsville, Denton, Amarillo, Tyler and Texas Sta
 ## How it works
 
 `server/` compiles each GTFS feed into a small file of routes, simplified shapes and stop times. For the vehicles on the road it works out key frames, which are pairs of time and distance along the route, and corrects them with live data. `web/` only has to interpolate between key frames, so a thousand vehicles stay smooth on little data.
+
+Vehicles stay on the road because the road they drive on and the road you see are the same data. `npm run data` reads every street and track near a route out of OpenStreetMap, builds a network with lane counts, junctions and bridge heights, and finds the most plausible path through it for each line an agency has drawn (a hidden Markov model, `server/match.ts`). The path is then moved into the right-hand lane and its corners are rounded. The same network is cut into tiles (`server/roads.ts`) from which the browser builds pavement, markings, rails, bridges and signals (`web/src/engine/streets.ts`). Outside that network, for example at Cadillac Ranch, roads come from the vector map and have no junction detail.
 
 The ground is MapLibre. Everything that stands up is one three.js scene inside a MapLibre layer: buildings built in web workers from vector tiles, trees, water, bridges, landmarks and vehicles, all lit by the same sun.
 
@@ -65,6 +73,6 @@ To add an agency, add an entry to `server/agencies.ts` and run `npm run data`.
 
 ## Credits
 
-Timetables from each agency. Map tiles from OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors. Aircraft from adsb.lol (ODbL), flight routes from adsbdb, trains from Amtraker, traffic from TxDOT, relief from Terrain Tiles, state outline from the US Census Bureau.
+Timetables from each agency. Streets, tracks and map © OpenStreetMap contributors (ODbL), through Geofabrik, OpenFreeMap and OpenMapTiles. Aircraft from adsb.lol (ODbL), flight routes from adsbdb, trains from Amtraker, traffic from TxDOT, relief from Terrain Tiles, state outline from the US Census Bureau.
 
 The idea comes from [OVNL](https://ovnl.matttimmermans.com) by Matt Timmermans, which does this for the Netherlands. This is a separate project with its own code, not affiliated with it or with any agency.
