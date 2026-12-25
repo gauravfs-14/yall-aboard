@@ -1,0 +1,90 @@
+Y'all Aboard Personal Use License, version 1.0
+
+Copyright (c) 2026 Gaurab Chhetri. All rights not granted here are reserved.
+
+This is a source-available license. It is not an open source license.
+
+1. Definitions
+
+"Software" means the source code, documentation, 3D models, designs and images
+in this repository, except the third-party material described in section 7.
+
+"You" means one natural person acting for themselves. A company, school,
+university, government body, transit agency, nonprofit or any other
+organization cannot be "you", and neither can a person acting on behalf of
+one.
+
+"Personal use" means use by you, on your own behalf, for your own interest,
+learning or enjoyment.
+
+"Commercial use" means any use meant for or directed toward commercial
+advantage or payment. That includes selling the Software, charging for access
+to it, showing advertising with it, using it in or to promote a product or
+service, and using it in paid work.
+
+"Institutional use" means any use by, for or on behalf of an organization,
+whether or not it makes a profit. That includes internal tools, teaching,
+funded or institutional research, public information displays and services,
+and evaluation for any of these.
+
+2. What you may do
+
+For personal use only, and free of charge, you may:
+
+  a. download, run and study the Software;
+  b. change it and make your own works based on it;
+  c. share the Software or your changed version with others, free of charge,
+     as long as you follow section 3.
+
+3. Conditions for sharing
+
+If you share the Software or anything based on it, including by putting it
+online, you must:
+
+  a. include this license and the copyright notice above;
+  b. say clearly that it is based on Y'all Aboard by Gaurab Chhetri, with a
+     link to https://github.com/gauravfs-14/yall-aboard;
+  c. say clearly what you changed, if you changed anything;
+  d. pass it on under this same license, with no extra permissions.
+
+4. What is not allowed
+
+Commercial use and institutional use are not allowed without prior written
+permission from the copyright holder. You may not use the names "Y'all
+Aboard" or "Gaurab Chhetri" to suggest endorsement of your version.
+
+To ask for permission, open an issue at
+https://github.com/gauravfs-14/yall-aboard/issues.
+
+5. Contributions
+
+If you send a contribution to this repository, you confirm that it is yours to
+give, and you give the copyright holder a perpetual, worldwide, royalty-free,
+irrevocable right to use, change, distribute and relicense it. You keep your
+own copyright in it.
+
+6. Ending
+
+Your rights under this license end automatically if you break its terms. They
+come back if you stop and put it right within 30 days of learning about it,
+the first time this happens. Sections 4, 5, 7 and 8 continue to apply after
+your rights end.
+
+Nothing in this license limits fair use or any other right you have under the
+law that cannot be waived.
+
+7. Third-party material
+
+This license does not cover, and does not restrict, material that belongs to
+others. Software libraries, fonts, map data, timetables and live feeds come
+under their own terms. In particular, the street and track data produced from
+OpenStreetMap is available under the Open Database License (ODbL) 1.0. The
+README lists the sources.
+
+8. No warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. TO THE EXTENT THE LAW ALLOWS, THE COPYRIGHT HOLDER
+IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+SOFTWARE OR ITS USE.

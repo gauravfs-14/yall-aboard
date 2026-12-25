@@ -3,6 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "description": "Texas public transport, live in 3D",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Gaurab Chhetri (https://www.gaurabchhetri.com.np)",
+  "homepage": "https://yallaboard.gaurabchhetri.com.np",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gauravfs-14/yall-aboard.git"
+  },
+  "bugs": "https://github.com/gauravfs-14/yall-aboard/issues",
   "type": "module",
   "engines": {
     "node": ">=22.18"
