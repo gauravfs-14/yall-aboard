@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
-import { calm, compile } from '../server/compile.ts';
+import { calm, corner, destination, compile } from '../server/compile.ts';
 import { eachRecord, splitRow } from '../server/csv.ts';
 import { Schedule } from '../server/schedule.ts';
 import { localDate, serviceStart, shiftDate } from '../server/time.ts';
@@ -70,6 +70,17 @@ test('service days follow the clock change', () => {
   assert.equal(serviceStart('America/Chicago', '20260307') % 86400, 6 * 3600);
   assert.equal(localDate('America/Denver', Date.UTC(2026, 11, 25, 6) / 1000), '20261224');
   assert.equal(shiftDate('20261231', 1), '20270101');
+});
+
+test('control room shorthand is dropped', () => {
+  assert.equal(destination('S - Green Line - Buckner', 'Green Line'), 'Buckner');
+  assert.equal(destination('Tech Ridge Park & Ride NB', '1'), 'Tech Ridge Park & Ride');
+  assert.equal(destination('METRORail - FANNIN SOUTH', 'Red Line'), 'Fannin South');
+  assert.equal(destination('Outbound', 'Westheimer'), 'Westheimer, outbound');
+  assert.equal(corner('MCKINNEY @ MAPLE - N - NS'), 'McKinney & Maple');
+  assert.equal(corner('Piedras\\Silver'), 'Piedras/Silver');
+  assert.equal(corner('3001 S 1ST/Powell'), '3001 S 1st/Powell');
+  assert.equal(corner('Alpine Amtrak Station'), 'Alpine');
 });
 
 test('names are readable', () => {

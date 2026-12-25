@@ -58,6 +58,32 @@ export function calm(s: string): string {
     .replace(/\b(\d+)(St|Nd|Rd|Th)\b/gi, (_, n, x) => n + x.toLowerCase());
 }
 
+/** "MCKINNEY @ MAPLE - N - NS" says which corner the pole stands on. Riders need the crossing: "McKinney & Maple". */
+export function corner(name: string): string {
+  return calm(name)
+    .replace(/\s*-\s*[NSEW]\s*-\s*(NS|FS|MB)\s*\d*$/i, '')
+    .replace(/\s*\\\s*/g, '/')
+    .replace(/\s+@\s+/g, ' & ')
+    .replace(/\s+(\([NSEW]B\)|[NSEWM]B)$/i, '')
+    .replace(/\bUh\b/g, 'UH')
+    .replace(/\bHcc\b/g, 'HCC')
+    .replace(/\s+Amtrak( Station)?$/i, '')
+    .replace(/\b(\d*(?:1ST|2ND|3RD|\dTH))\b/gi, (m) => m.toLowerCase())
+    .replace(/\bMc([a-z])(?=[a-z]{2})/g, (_, a) => `Mc${a.toUpperCase()}`);
+}
+
+/** "S - Green Line - Buckner" and "Tech Ridge Park & Ride NB" are control room shorthand. A sign says "Buckner" and "Tech Ridge Park & Ride". */
+export function destination(head: string, route: string): string {
+  const s = calm(head)
+    .replace(/^([NSEW] - .*? Line|M-Line Streetcar) - /, '')
+    .replace(/^METRORail\s*-\s*(.*)$/, (_, to) => calm(to))
+    .replace(/^(-|To|TO)\s+/, '')
+    .replace(/\s+([NSEWIO]B|Inbound|Outbound)$/, '')
+    .replace(/-[IO]B$/, '')
+    .replace(/\bUtrgv\b/, 'UTRGV');
+  return /^(In|Out)bound$/.test(s) ? `${route}, ${s.toLowerCase()}` : s || route;
+}
+
 export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
   const raw = unzipSync(zip, { filter: (f) => FILES.test(f.name) });
   const file = (name: string) => raw[Object.keys(raw).find((k) => k.endsWith(`${name}.txt`) && k.split('/').pop() === `${name}.txt`) ?? ''];
@@ -116,7 +142,7 @@ export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
     const lon = +g('stop_lon');
     if (!lat || !lon) return;
     stopIx.set(g('stop_id'), allStops.length);
-    allStops.push({ id: g('stop_id'), name: calm(g('stop_name')), lon, lat });
+    allStops.push({ id: g('stop_id'), name: corner(g('stop_name')), lon, lat });
   });
 
   const shapePts = new Map<string, { seq: number; p: LngLat; d: number }[]>();
@@ -144,13 +170,13 @@ export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
     // 421 and 422 are the through cars carried by trains 1, 2, 21 and 22, not trains of their own.
     if (cfg.id === 'amtrak' && /^42[12]$/.test(g('trip_short_name'))) return;
     const short = routes[route].short;
-    const head = calm(g('trip_headsign').replace(new RegExp(`^${short.replace(/[^\w]/g, '.')}\\s+(?=\\S)`), ''));
+    const head = destination(g('trip_headsign').replace(new RegExp(`^${short.replace(/[^\w]/g, '.')}\\s+(?=\\S)`), ''), routes[route].long);
     rawTrips.set(g('trip_id'), {
       id: g('trip_id'),
       num: g('trip_short_name'),
       route,
       service: serviceIx.get(g('service_id'))!,
-      head: head || routes[route].long,
+      head,
       shape: g('shape_id'),
       times: [],
     });
@@ -235,7 +261,8 @@ export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
       if (s.line.length < 2) continue;
       pi = patterns.length;
       patternIx.set(key, pi);
-      const rail = routes[t.route].mode !== 'bus';
+      // Streetcars stop at street corners like buses do, so those do not count as stations.
+      const rail = routes[t.route].mode !== 'bus' && routes[t.route].mode !== 'streetcar';
       patterns.push({
         route: t.route,
         shape: s.ix,
