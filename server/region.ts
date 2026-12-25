@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import ring from '../shared/texas.json' with { type: 'json' };
 import type { LngLat } from '../shared/geo.ts';
 
 /** Outline of Texas, from the Census Bureau, simplified to about two kilometres. */
-const RING: LngLat[] = JSON.parse(readFileSync(new URL('../shared/texas.json', import.meta.url), 'utf8'));
+const RING: LngLat[] = ring as LngLat[];
 
 export function inTexas(lon: number, lat: number): boolean {
   let inside = false;

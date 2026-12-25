@@ -291,7 +291,6 @@ function RoutePanel({ agency, route }: { agency: number; route: number }) {
 }
 
 function PlanePanel({ id }: { id: string }) {
-  const flight = useStore((s) => s.flight);
   const a = world.fleet.planes.get(id);
   if (!a)
     return (
@@ -305,21 +304,8 @@ function PlanePanel({ id }: { id: string }) {
   return (
     <Frame label={`Plane ${p.call}`}>
       <header>
-        <p className="tab">{flight?.airline ?? 'Plane'}</p>
+        <p className="tab">Plane</p>
         <h2>{p.call}</h2>
-        {flight?.from && flight.to && (
-          <div className="flight">
-            <span>
-              <b>{flight.from.code}</b>
-              {flight.from.city}
-            </span>
-            <Icon name="next" />
-            <span>
-              <b>{flight.to.code}</b>
-              {flight.to.city}
-            </span>
-          </div>
-        )}
       </header>
       <div className="now">
         <div>
@@ -342,7 +328,7 @@ function PlanePanel({ id }: { id: string }) {
               <dd>{p.reg || 'Unknown'}</dd>
             </div>
           </dl>
-          <p className="quiet">Position broadcast by the plane. Height is above the ground nearby. The route is looked up by flight number and can be out of date.</p>
+          <p className="quiet">Position broadcast by the plane. Height is above the ground nearby.</p>
         </section>
       </div>
     </Frame>

@@ -1,4 +1,4 @@
-import type { FlightRoute, Plane } from '../shared/types.ts';
+import type { Plane } from '../shared/types.ts';
 import { Cached, getJson } from './cache.ts';
 import { nearTexas } from './region.ts';
 
@@ -40,16 +40,34 @@ function groundFeet(lon: number, lat: number): number {
 
 /** Three circles of 250 nautical miles cover the state. */
 const CIRCLES = [[31.3, -98.2], [31.5, -104], [28.2, -97.8]];
+const circles = (base: string) => CIRCLES.map(([lat, lon]) => `${base}/lat/${lat}/lon/${lon}/dist/250`);
+/** adsb.fi answers often, but not to Cloudflare. The relay asks adsb.lol, which allows 500 requests a day without a key. */
+const OFTEN = circles('https://opendata.adsb.fi/api/v3');
+export const SELDOM = circles('https://api.adsb.lol/v2');
 
-export const planes = new Cached<Plane[]>('planes', 8000, [], async () => {
+export interface PlaneAnswer {
+  now: number;
+  ac: Adsb[];
+}
+
+/** One circle after the other: adsb.fi allows one request a second. */
+async function ask(): Promise<PlaneAnswer[]> {
+  const out: PlaneAnswer[] = [];
+  for (const [i, url] of OFTEN.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 1100));
+    await getJson<PlaneAnswer>(url).then((a) => out.push(a), () => {});
+  }
+  return out;
+}
+
+export const planes = (load = ask, every = 12_000) => new Cached<Plane[]>('planes', every, [], async () => {
   const seen = new Map<string, Plane>();
-  const answers = await Promise.allSettled(
-    CIRCLES.map(([lat, lon]) => getJson<{ now: number; ac: Adsb[] }>(`https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/250`)),
-  );
-  if (answers.every((a) => a.status === 'rejected')) throw new Error('no answer');
+  const answers = await load();
+  if (!answers.length) throw new Error('no answer');
   for (const a of answers) {
-    if (a.status === 'rejected') continue;
-    for (const p of a.value.ac) {
+    // Too old to say where anything is now.
+    if (Date.now() - a.now > 300_000) continue;
+    for (const p of a.ac) {
       if (p.lat === undefined || p.lon === undefined || (p.seen_pos ?? 0) > 60 || p.category?.startsWith('C')) continue;
       if (!nearTexas(p.lon, p.lat, 0.25)) continue;
       const ground = p.alt_baro === 'ground';
@@ -65,30 +83,9 @@ export const planes = new Cached<Plane[]>('planes', 8000, [], async () => {
         speed: +((p.gs ?? 0) * 0.514444).toFixed(1),
         climb: ground ? 0 : +((p.baro_rate ?? 0) * 0.00508).toFixed(1),
         track: Math.round(p.track ?? p.true_heading ?? 0),
-        t: Math.round(a.value.now / 1000 - (p.seen_pos ?? 0)),
+        t: Math.round(a.now / 1000 - (p.seen_pos ?? 0)),
       });
     }
   }
   return [...seen.values()];
 });
-
-const routes = new Map<string, FlightRoute | null>();
-
-/** Airline and airports of a flight number, from adsbdb. Private flights have none. */
-export async function flightRoute(call: string): Promise<FlightRoute | null> {
-  if (!/^[A-Z]{3}\d/.test(call) || call.length > 8) return null;
-  if (routes.has(call)) return routes.get(call)!;
-  try {
-    type Port = { iata_code: string; municipality: string };
-    type Answer = { response: { flightroute?: { airline?: { name: string }; origin?: Port; destination?: Port } } };
-    const j = await getJson<Answer>(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(call)}`, 6000);
-    const f = j.response.flightroute;
-    const port = (p?: Port) => (p ? { code: p.iata_code, city: p.municipality } : null);
-    const r = f ? { airline: f.airline?.name ?? null, from: port(f.origin), to: port(f.destination) } : null;
-    if (routes.size > 3000) routes.clear();
-    routes.set(call, r);
-    return r;
-  } catch {
-    return null;
-  }
-}

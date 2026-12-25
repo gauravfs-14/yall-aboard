@@ -716,22 +716,6 @@ dd {
   border: 2px solid #fff;
   border-radius: 4px;
 }
-.flight {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 10px;
-}
-.flight span {
-  display: flex;
-  flex-direction: column;
-  font-size: 13px;
-  line-height: 1.15;
-}
-.flight b {
-  font-size: 22px;
-  font-weight: 800;
-}
 .facts {
   padding: 14px 0 8px;
 }
@@ -1235,4 +1219,24 @@ dd {
   .panel {
     animation: none;
   }
+}
+
+.credit {
+  position: fixed;
+  right: max(6px, env(safe-area-inset-right));
+  bottom: 1px;
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #fff;
+  text-shadow: 0 0 2px #000, 0 0 3px #000;
+  pointer-events: none;
+}
+.credit a {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.credit a:hover {
+  text-decoration: underline;
 }

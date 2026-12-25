@@ -109,12 +109,6 @@ export interface Plane {
   t: number;
 }
 
-export interface FlightRoute {
-  airline: string | null;
-  from: { code: string; city: string } | null;
-  to: { code: string; city: string } | null;
-}
-
 export interface RoadSpeed {
   id: string;
   name: string;

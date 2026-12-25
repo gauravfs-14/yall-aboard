@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { cumulative, decodeLine, snapToLine, type LngLat } from '../shared/geo.ts';
 import type { Departure, LiveVehicle, Network, Source, TripDetail, TripStop } from '../shared/types.ts';
 import type { AgencyConfig } from './agencies.ts';
@@ -55,12 +53,6 @@ export class Schedule {
     this.c = c;
     this.span = Float64Array.from(c.trips.profile, (p) => c.profiles[p][c.profiles[p].length / 2 - 1]);
     c.trips.id.forEach((id, i) => this.tripByGtfsId.set(id, i));
-  }
-
-  static load(cfg: AgencyConfig, ix: number): Schedule | null {
-    const path = `data/${cfg.id}.json.gz`;
-    if (!existsSync(path)) return null;
-    return new Schedule(cfg, ix, JSON.parse(gunzipSync(readFileSync(path)).toString()));
   }
 
   network(): Network {

@@ -43,3 +43,9 @@ export async function getJson<T>(url: string, timeout = 20_000): Promise<T> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as T;
 }
+
+export async function getBytes(url: string, timeout = 15_000): Promise<Uint8Array> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeout), headers: { 'user-agent': 'transit-map/1.0' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}

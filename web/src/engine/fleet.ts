@@ -598,7 +598,7 @@ function keyed(k: number[], t: number): number {
 }
 
 function dead(p: Plane, t: number): [number, number, number] {
-  const dt = Math.min(45, Math.max(0, t - p.t));
+  const dt = Math.min(180, Math.max(0, t - p.t));
   const [lon, lat] = offset([p.lon, p.lat], p.track, p.speed * dt);
   return [lon, lat, p.alt <= 0 ? 0 : Math.max(0, p.alt + p.climb * dt)];
 }

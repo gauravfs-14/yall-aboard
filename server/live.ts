@@ -1,5 +1,5 @@
 import gtfs from 'gtfs-realtime-bindings';
-import { Cached, getJson } from './cache.ts';
+import { Cached, getBytes, getJson } from './cache.ts';
 import { localDate } from './time.ts';
 import type { LiveLookup, Schedule, TripLive } from './schedule.ts';
 
@@ -13,18 +13,20 @@ export interface LiveState {
 
 const NOTHING: LiveState = { lookup: () => undefined, at: null };
 
-async function feed(url: string) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { 'user-agent': 'transit-map/1.0' } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return FeedMessage.decode(new Uint8Array(await res.arrayBuffer()));
+/** Where the raw feeds come from. On a server that is the agency itself, in a browser our relay. */
+export interface Wire {
+  /** One GTFS-realtime file of an agency. */
+  gtfs: (agency: string, what: 'positions' | 'updates', url: string) => Promise<Uint8Array>;
+  trains: () => Promise<Record<string, AmtrakTrain[]>>;
 }
+const direct: Wire = { gtfs: (_, __, url) => getBytes(url), trains: () => getJson('https://api-v3.amtraker.com/v3/trains', 30_000) };
 
-export function realtime(s: Schedule): Cached<LiveState> | null {
+export function realtime(s: Schedule, wire = direct): Cached<LiveState> | null {
   const { positions, updates, id } = s.cfg;
-  if (id === 'amtrak') return new Cached('amtrak live', 30_000, NOTHING, () => amtrak(s));
+  if (id === 'amtrak') return new Cached('amtrak live', 60_000, NOTHING, () => amtrak(s, wire));
   if (!positions || !updates) return null;
   return new Cached(`${id} live`, 12_000, NOTHING, async () => {
-    const [vp, tu] = await Promise.all([feed(positions), feed(updates)]);
+    const [vp, tu] = (await Promise.all([wire.gtfs(id, 'positions', positions), wire.gtfs(id, 'updates', updates)])).map((b) => FeedMessage.decode(b));
     const trips = new Map<string, TripLive>();
     // Feeds that leave out the date can only mean the trip that is running now.
     const at = (trip: string, date?: string | null) => {
@@ -58,7 +60,7 @@ export function realtime(s: Schedule): Cached<LiveState> | null {
   });
 }
 
-interface AmtrakTrain {
+export interface AmtrakTrain {
   routeName: string;
   trainNum: string;
   trainID: string;
@@ -70,8 +72,8 @@ interface AmtrakTrain {
   stations: { code: string; schDep: string | null; schArr: string | null; dep: string | null; arr: string | null }[];
 }
 
-async function amtrak(s: Schedule): Promise<LiveState> {
-  const all = await getJson<Record<string, AmtrakTrain[]>>('https://api-v3.amtraker.com/v3/trains', 30_000);
+async function amtrak(s: Schedule, wire: Wire): Promise<LiveState> {
+  const all = await wire.trains();
   const trips = new Map<string, TripLive>();
   let newest = 0;
   for (const t of Object.values(all).flat()) {

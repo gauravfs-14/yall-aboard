@@ -1,12 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { bearing, cumulative, decodeBing, decodeLine, encodeLine, simplify, type LngLat } from '../shared/geo.ts';
 import type { Incident, RoadSpeed, TrafficResponse } from '../shared/types.ts';
 import { Cached, getJson } from './cache.ts';
 
-const BASE = 'https://its.txdot.gov/its/DistrictIts';
+export const BASE = 'https://its.txdot.gov/its/DistrictIts';
 /** TxDOT's 25 districts. Some publish nothing, which is fine. */
-const DISTRICTS = 'ABL AMA ATL AUS BMT BWD BRY CHS CRP DAL ELP FTW HOU LRD LBB LFK ODA PAR PHR SJT SAT TYL WAC WFS YKM'.split(' ');
+export const DISTRICTS = 'ABL AMA ATL AUS BMT BWD BRY CHS CRP DAL ELP FTW HOU LRD LBB LFK ODA PAR PHR SJT SAT TYL WAC WFS YKM'.split(' ');
 
 interface Tvt {
   avgSpeed: number;
@@ -155,19 +153,22 @@ export async function roadLinks(): Promise<{ id: string; line: LngLat[] }[]> {
   return untangle(await all<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses')).map((r) => ({ id: r.id, line: r.raw }));
 }
 
-let placed: Record<string, PlacedLink> | null = null;
-function onRoad(r: RoadSpeed & { raw: LngLat[] }): RoadSpeed {
-  placed ??= existsSync('data/links.json.gz') ? JSON.parse(gunzipSync(readFileSync('data/links.json.gz')).toString()) : {};
+export type Placed = Record<string, PlacedLink>;
+
+function onRoad(r: RoadSpeed & { raw: LngLat[] }, placed: Placed): RoadSpeed {
   const { raw: _, ...rest } = r;
-  const p = placed![r.id];
+  const p = placed[r.id];
   // Stretches are cut differently when a sensor is silent. Then the stored one may start or end elsewhere.
   if (!p) return { ...rest, line: encodeLine(decodeLine(rest.line), 6) };
   return { ...rest, line: p.line, h: p.h.some((v) => v) ? p.h : 0, lanes: p.lanes };
 }
 
-export const traffic = new Cached<TrafficResponse>('traffic', 120_000, { roads: [], incidents: [] }, async () => {
-  const roads = untangle(await all<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses')).map(onRoad);
-  const raw = await all<RawIncident>('GetIncidentListByDistrict', 'incidents');
+/** Asks for one list in every district. */
+export type Ask = <T>(endpoint: string, key: string) => Promise<T[]>;
+
+export const traffic = (placed: Placed, ask: Ask = all) => new Cached<TrafficResponse>('traffic', 120_000, { roads: [], incidents: [] }, async () => {
+  const roads = untangle(await ask<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses')).map((r) => onRoad(r, placed));
+  const raw = await ask<RawIncident>('GetIncidentListByDistrict', 'incidents');
   const incidents: Incident[] = raw.flatMap((x) => {
     const lat = +(x.startLocation?.latString ?? 0);
     const lon = +(x.startLocation?.lonString ?? 0);

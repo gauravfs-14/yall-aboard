@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { DayProfile, Departure, FlightRoute, Incident, Mode, Network, TripDetail } from '../../shared/types.ts';
+import type { DayProfile, Departure, Incident, Mode, Network, TripDetail } from '../../shared/types.ts';
 import type { RideView } from './engine/world.ts';
 import type { LightMode } from './engine/sun.ts';
 
@@ -24,7 +24,6 @@ export interface State {
   incidents: Incident[];
   selection: Selection | null;
   trip: TripDetail | null;
-  flight: FlightRoute | null | undefined;
   departures: Departure[] | null;
   ride: RideView | null;
   live: boolean;
@@ -54,7 +53,6 @@ export const useStore = create<State>(() => ({
   incidents: [],
   selection: null,
   trip: null,
-  flight: undefined,
   departures: null,
   ride: null,
   live: true,
