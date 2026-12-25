@@ -56,7 +56,7 @@ export function room(r: Room): Kit {
   const n = Math.max(1, Math.round(L / r.pitch));
   for (let i = 0; i <= n; i++) {
     const x = front - (i * L) / n;
-    for (const s of [-1, 1]) k.box(x - 0.07, x + 0.07, r.sill, r.head, s * (W - 0.02), s * (W + 0.03), DARK);
+    for (const s of [-1, 1]) k.box(x - 0.045, x + 0.045, r.sill, r.head, s * (W - 0.02), s * (W + 0.03), DARK);
   }
   for (const [a, b] of r.doors) {
     const x0 = r.length / 2 - b, x1 = r.length / 2 - a;
@@ -106,8 +106,8 @@ export function room(r: Room): Kit {
     k.quad([lean(lo), lo, z - t], [lean(lo), lo, z + t], [lean(hi), hi, z + t], [lean(hi), hi, z - t], [nose + 3, lo, z], coat);
     for (const s of [-1, 1]) k.quad([lean(lo), lo, z + s * t], [lean(hi), hi, z + s * t], [lean(hi) - 0.09, hi, z + s * t], [lean(lo) - 0.09, lo, z + s * t], [nose, lo, z], coat);
   };
-  post(-Wn, 0.07);
-  post(Wn, 0.07);
+  post(-Wn, 0.05);
+  post(Wn, 0.05);
   if (bus) post(0, 0.018);
   // From the edge of the windscreen back to the first side pillar.
   for (const s of [-1, 1]) {
@@ -162,6 +162,75 @@ export function room(r: Room): Kit {
     k.box(front - 1.8, front - 1.75, r.floor, r.ceiling, -W, -0.42, WALL);
     k.box(front - 1.8, front - 1.75, r.floor, r.ceiling, 0.42, W, WALL);
   }
+  return k;
+}
+
+/** Cabin wall of an airliner with its row of rounded windows, on the right-hand side. */
+export function cabin(k: Kit): Kit {
+  const WALL = inside('#dcdcd8'), RIM = inside('#f0f0ec'), SEAT = inside('#2f3b52');
+  const Z = 1.83, y0 = 3.1, y1 = 4.75, cy = 3.98;
+  for (let i = -9; i <= 9; i++) {
+    const cx = -3.6 + i * 0.62;
+    const N = 36;
+    const hole = (t: number, s: number): [number, number, number] => {
+      const c = Math.cos(t), n = Math.sin(t);
+      const r = (Math.abs(c) ** 3.2 + Math.abs(n) ** 3.2) ** (-1 / 3.2);
+      return [cx + c * r * 0.135 * s, cy + n * r * 0.2 * s, s > 1.01 ? Z : Z + 0.09];
+    };
+    const edge = (t: number): [number, number, number] => {
+      const c = Math.cos(t), n = Math.sin(t);
+      const r = Math.min(0.31 / Math.max(1e-6, Math.abs(c)), (n > 0 ? y1 - cy : cy - y0) / Math.max(1e-6, Math.abs(n)));
+      return [cx + c * r, cy + n * r, Z];
+    };
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * 2 * Math.PI + 0.0873, b = ((j + 1) / N) * 2 * Math.PI + 0.0873;
+      k.quad(hole(a, 1.18), hole(b, 1.18), edge(b), edge(a), [cx, cy, 9], WALL);
+      k.quad(hole(a, 1), hole(b, 1), hole(b, 1.18), hole(a, 1.18), [cx, cy, 9], RIM);
+    }
+    // Corners between the ring and the cell are covered by a second skin just behind.
+    for (const [a, b] of [[-0.31, -0.2], [0.2, 0.31]]) k.box(cx + a, cx + b, y0, y1, Z + 0.004, Z + 0.03, WALL);
+    k.box(cx - 0.31, cx + 0.31, cy + 0.3, y1, Z + 0.004, Z + 0.03, WALL);
+    k.box(cx - 0.31, cx + 0.31, y0, cy - 0.3, Z + 0.004, Z + 0.03, WALL);
+  }
+  k.quad([-9.5, y1 - 0.03, Z - 0.01], [2.5, y1 - 0.03, Z - 0.01], [2.5, 5.1, 1], [-9.5, 5.1, 1], [0, 9, 9], WALL);
+  k.box(-9.5, 2.5, 5.1, 5.14, -1.8, 1, WALL);
+  k.box(-9.5, 2.5, 2.3, 2.35, -1.8, 1.85, inside('#3c4148'));
+  k.box(-9.5, 2.5, 2.3, y0, Z, Z + 0.03, inside('#b9bab6'));
+  for (let x = -8.9; x < 2; x += 0.8) for (const z of [0.62, 1.12]) {
+    k.box(x, x + 0.46, 2.75, 2.85, z + 0.02, z + 0.46, SEAT);
+    k.box(x - 0.1, x, 2.8, 3.72, z + 0.02, z + 0.46, SEAT);
+    k.box(x - 0.09, x + 0.01, 3.72, 3.92, z + 0.09, z + 0.39, inside('#c9ccd0'));
+  }
+  return k;
+}
+
+/** Flight deck: glareshield, screens, and the posts between the windows. */
+export function cockpit(): Kit {
+  const k = new Kit();
+  const TRIM = inside('#6d7276');
+  const post = (a: [number, number, number], b: [number, number, number], r: number) => k.bar(a, b, r, DARK, 6);
+  const low = [[16.9, 3.98, -1.22], [17.75, 3.92, -0.62], [17.98, 3.9, 0], [17.75, 3.92, 0.62], [16.9, 3.98, 1.22]] as [number, number, number][];
+  const top = [[16.35, 4.66, -0.98], [16.85, 4.68, -0.5], [16.98, 4.7, 0], [16.85, 4.68, 0.5], [16.35, 4.66, 0.98]] as [number, number, number][];
+  low.forEach((p, i) => {
+    post(p, top[i], i === 2 ? 0.035 : 0.05);
+    if (!i) return;
+    post(low[i - 1], p, 0.04);
+    post(top[i - 1], top[i], 0.05);
+    k.quad(low[i - 1], p, [p[0], 2.7, p[2]], [low[i - 1][0], 2.7, low[i - 1][2]], [19, 3, 0], TRIM);
+    k.quad(top[i - 1], top[i], [15, 4.95, top[i][2] * 0.6], [15, 4.95, top[i - 1][2] * 0.6], [16, 9, 0], TRIM);
+  });
+  for (const s of [-1, 1]) {
+    k.quad([16.9, 3.98, s * 1.22], [14.8, 3.98, s * 1.5], [14.8, 2.6, s * 1.5], [16.9, 2.6, s * 1.22], [16, 3, s * 9], TRIM);
+    k.quad([16.35, 4.66, s * 0.98], [14.8, 4.7, s * 1.2], [14.8, 5, 0], [16, 5, 0], [16, 9, 0], TRIM);
+    post([15.7, 3.98, s * 1.38], [15.6, 4.68, s * 1.09], 0.05);
+    post([14.8, 3.98, s * 1.5], [16.9, 3.98, s * 1.22], 0.04);
+  }
+  // Glareshield over a row of screens.
+  k.quad([17.1, 3.72, -1.05], [17.1, 3.72, 1.05], [17.8, 3.84, 0.7], [17.8, 3.84, -0.7], [17, 0, 0], BLACK);
+  k.box(17.08, 17.14, 3.64, 3.72, -1.05, 1.05, BLACK);
+  k.quad([17.16, 3.68, -1], [17.16, 3.68, 1], [16.98, 3.12, 1], [16.98, 3.12, -1], [19, 3, 0], DARK);
+  for (const [z, c] of [[-0.78, '#2b5f8c'], [-0.42, '#1d3b2c'], [0, '#23323d'], [0.42, '#1d3b2c'], [0.78, '#2b5f8c']] as const) k.quad([17.12, 3.6, z - 0.15], [17.12, 3.6, z + 0.15], [17.03, 3.3, z + 0.15], [17.03, 3.3, z - 0.15], [19, 3, z], { c, g: GLOW.dial });
+  k.box(16, 17, 2.7, 3.1, -0.22, 0.22, DARK);
   return k;
 }
 

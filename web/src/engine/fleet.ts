@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { cumulative, decodeLine, segmentAt, type LngLat } from '../../../shared/geo.ts';
+import { cumulative, decodeLine, mercX, mercY, segmentAt, type LngLat } from '../../../shared/geo.ts';
 import type { LiveResponse, LiveVehicle, Mode, Network, Plane, RouteInfo } from '../../../shared/types.ts';
 import { clock } from './clock.ts';
 import { offset, type Frame } from './frame.ts';
 import { plain, pose, type Instances } from './instances.ts';
-import { consistFor, planeModel, planeScale, type Consist, type Seat, type Unit } from './models.ts';
+import { Signs } from './led.ts';
+import { consistFor, DESTINATION, planeModel, planeScale, type Consist, type Seat, type Unit } from './models.ts';
 
 export const MODE_COLOR: Record<Mode, string> = {
   bus: '#5b8cff',
@@ -53,6 +54,7 @@ export interface Aircraft {
   lon: number;
   lat: number;
   alt: number;
+  movedAt?: number;
   x: number;
   z: number;
 }
@@ -90,7 +92,7 @@ export class Fleet {
   t = 0;
   wall = 0;
   /** While someone sits inside, that car is drawn as a room. */
-  inside: { id: string; seat: Seat } | null = null;
+  inside: { id: string; seat: Seat; scale?: number } | null = null;
   readonly room = new THREE.Matrix4();
   private pending: LiveVehicle[] = [];
   private lines = new Map<string, { line: LngLat[]; cum: number[]; h: Float32Array }>();
@@ -107,6 +109,9 @@ export class Fleet {
   private atlasTex: THREE.CanvasTexture;
   private cells = new Map<string, number>();
   private ring: THREE.Mesh;
+  private signs = new Signs();
+  /** The line of the selected vehicle, laid on the streets. Up close the map's own line lies hidden below them. */
+  private path: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> & { line?: LngLat[] };
   private spot = new THREE.Vector3();
   readonly uniforms = { uPixel: { value: 1 }, uFade: { value: 1 }, uGlow: { value: 0 }, uView: { value: new THREE.Vector2(1, 1) }, uSpin: { value: 0 }, uRim: { value: new THREE.Color() } };
 
@@ -184,7 +189,10 @@ export class Fleet {
 
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
     this.ring.renderOrder = -2;
-    this.group.add(this.dots, this.labels, this.ring);
+    this.path = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 }));
+    this.path.renderOrder = -3.2;
+    this.path.frustumCulled = false;
+    this.group.add(this.path, this.dots, this.labels, this.ring, this.signs.mesh);
   }
 
   addNetwork(ix: number, n: Network) {
@@ -329,6 +337,8 @@ export class Fleet {
     let n = 0;
     const signs: Sign[] = [];
     this.ring.visible = false;
+    this.signs.begin();
+    this.trace(frame, zoom);
     const dot = (x: number, y: number, z: number, c: string, size: number, angle: number, kind: number) => {
       if (n >= MAX) return;
       const v = parseInt(c.slice(1), 16);
@@ -363,24 +373,25 @@ export class Fleet {
     }
 
     for (const a of this.planes.values()) {
-      const [lon, lat, alt] = dead(a.data, t);
-      const f = a.slip[0] || a.slip[1] ? Math.exp(-Math.max(0, this.wall - a.slipAt) / 2500) : 0;
-      a.lon = lon + a.slip[0] * f;
-      a.lat = lat + a.slip[1] * f;
-      a.alt += (alt - a.alt) * 0.05;
+      this.glide(a);
       a.x = frame.x(a.lon);
       a.z = frame.z(a.lat);
       const chosen = a.id === this.selected;
       if (this.hidden.has('plane') && !chosen) continue;
       const r = (a.data.track * Math.PI) / 180;
+      if (this.inside?.id === a.id) {
+        solid.add(this.inside.seat.room, this.attitude(a, frame, m, this.inside.scale ?? 1), a.tint);
+        continue;
+      }
       const far = Math.hypot(a.x - eye.x, a.alt - eye.y, a.z - eye.z);
       if (zoom > 11 && far < 14000) {
-        const rise = Math.max(-0.14, Math.min(0.24, a.data.climb / Math.max(40, a.data.speed) + (a.data.climb > 2 ? 0.05 : 0)));
         // Seen from far off a real-size plane is a pixel, so distant ones are drawn larger.
-        solid.add(a.model.model, pose(m, a.x, a.alt, a.z, Math.sin(r), rise, -Math.cos(r), a.scale * Math.max(1, Math.min(9, far / 1300))), a.tint);
+        solid.add(a.model.model, this.attitude(a, frame, m, a.scale * Math.max(1, Math.min(9, far / 1300))), a.tint);
         if (far < 6000 || chosen) label(a.x, a.alt + 9 + far * 0.012, a.z, a.data.call, '#2b3440', chosen);
       } else dot(a.x, a.alt, a.z, '#ffffff', Math.max(3.1, zoom > 13 ? 4.2 : base * 1.15) * (chosen ? 1.5 : 1), r, 1);
     }
+
+    this.signs.end();
 
     // The nearest sign wins its spot on screen. Ones it would cover wait until there is room.
     const w = (74 * this.uniforms.uPixel.value * 2) / this.uniforms.uView.value.x;
@@ -406,6 +417,52 @@ export class Fleet {
     this.lPos.needsUpdate = this.lCell.needsUpdate = true;
   }
 
+  /** Moves a plane to the current moment. */
+  glide(a: Aircraft) {
+    const [lon, lat, alt] = dead(a.data, this.t);
+    const f = a.slip[0] || a.slip[1] ? Math.exp(-Math.max(0, this.wall - a.slipAt) / 2500) : 0;
+    a.lon = lon + a.slip[0] * f;
+    a.lat = lat + a.slip[1] * f;
+    // Once per moment, because on a ride the camera asks before the drawing does.
+    if (a.movedAt !== this.t) a.alt += (alt - a.alt) * 0.05;
+    a.movedAt = this.t;
+  }
+
+  attitude(a: Aircraft, frame: Frame, m: THREE.Matrix4, scale: number): THREE.Matrix4 {
+    const r = (a.data.track * Math.PI) / 180;
+    const rise = Math.max(-0.14, Math.min(0.24, a.data.climb / Math.max(40, a.data.speed) + (a.data.climb > 2 ? 0.05 : 0)));
+    return pose(m, frame.x(a.lon), a.alt, frame.z(a.lat), Math.sin(r), rise, -Math.cos(r), scale);
+  }
+
+  private trace(frame: Frame, zoom: number) {
+    const v = this.selected ? this.vehicles.get(this.selected) : undefined;
+    this.path.visible = !!v && zoom > 14.8 && !this.riding;
+    if (!v || !this.path.visible) return;
+    const [lon, lat] = v.line[0];
+    if (this.path.line !== v.line) {
+      this.path.line = v.line;
+      this.path.geometry.dispose();
+      const g = new THREE.BufferGeometry();
+      const k = 40075016.686 * Math.cos((lat * Math.PI) / 180);
+      const p = v.line.map((q, i) => [(mercX(q[0]) - mercX(lon)) * k, v.h[i] + 0.1, (mercY(q[1]) - mercY(lat)) * k]);
+      const pos = new Float32Array(p.length * 6);
+      const index: number[] = [];
+      p.forEach((q, i) => {
+        const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];
+        const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+        const nx = (-(b[2] - a[2]) / l) * 0.7, nz = ((b[0] - a[0]) / l) * 0.7;
+        pos.set([q[0] + nx, q[1], q[2] + nz, q[0] - nx, q[1], q[2] - nz], i * 6);
+        if (i) index.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
+      });
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setIndex(index);
+      this.path.geometry = g;
+      this.path.material.color.set(v.route.color);
+    }
+    this.path.position.set(frame.x(lon), 0, frame.z(lat));
+    this.path.scale.setScalar(frame.scale / (40075016.686 * Math.cos((lat * Math.PI) / 180)));
+  }
+
   private halo(x: number, y: number, z: number, zoom: number, size: number) {
     this.ring.visible = true;
     this.ring.position.set(x, y + 0.08, z);
@@ -428,7 +485,11 @@ export class Fleet {
       if (this.inside?.id === v.id && this.inside.seat.unit === i) {
         this.room.makeTranslation(this.inside.seat.at, 0, 0).premultiply(m);
         solid.add(this.inside.seat.room, this.room, v.tint);
-      } else pool.add(units[i].model, m, v.tint);
+      } else {
+        pool.add(units[i].model, m, v.tint);
+        const panel = i === 0 && pool === solid && Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) < 220 ? DESTINATION[units[0].model] : undefined;
+        if (panel) this.signs.add(m, panel, short(v.route), v.data.head);
+      }
     }
   }
 

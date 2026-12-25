@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { Mode } from '../../../shared/types.ts';
-import { ROOMS } from './interior.ts';
+import { cabin, cockpit, ROOMS } from './interior.ts';
 import { body, GLOW, Kit, trucks, windows, type Coat } from './kit.ts';
 
 const T: Coat = { c: 'tint' };
@@ -9,7 +9,9 @@ const GREY: Coat = { c: '#a9adaf' };
 const DARK: Coat = { c: '#23262a' };
 const ROOF: Coat = { c: '#d3d5d3' };
 const GLASS: Coat = { c: '#10181f', g: GLOW.glass };
-const AMBER: Coat = { c: '#ffae2b', g: GLOW.sign };
+/** Windscreens stay dark at night: nobody drives with the light on behind them. */
+const SCREEN: Coat = { c: '#10181f', g: GLOW.screen };
+const BLACK: Coat = { c: '#101214' };
 
 /** Forty-foot low-floor city bus. The tint is the agency's colour. */
 function bus(): Kit {
@@ -20,15 +22,33 @@ function bus(): Kit {
     front: { len: 0.7, rake: 0.32, taper: 0.1 }, rear: { len: 0.35, rake: 0.08, taper: 0.05 },
     sides: windows(0.5, 11.2, 1.55, 0.14, doors),
     paint: { low: T, wall: WHITE, band: DARK, pillar: DARK, top: T, roof: ROOF, door: GLASS },
-    face: { screen: GLASS, low: T, top: DARK }, back: { screen: DARK, low: T, top: T },
+    face: { screen: SCREEN, low: T, top: DARK }, back: { screen: DARK, low: T, top: T }, kerbside: true,
   });
   // Destination sign, roof pack and bicycle rack: every Texas city bus has all three.
-  k.box(5.72, 5.8, 2.56, 2.84, -0.85, 0.85, AMBER);
+  k.box(5.72, 5.8, 2.54, 2.86, -0.9, 0.9, BLACK);
   k.box(-4.9, -1.6, 3.0, 3.32, -0.95, 0.95, WHITE);
   k.box(0.4, 2.2, 3.0, 3.24, -0.85, 0.85, GREY);
   for (const z of [-0.8, 0, 0.8]) k.box(6.15, 6.75, 0.72, 0.78, z - 0.03, z + 0.03, GREY);
   k.box(6.7, 6.76, 0.72, 0.78, -0.85, 0.85, GREY);
-  for (const x of [3.55, -3.1]) for (const z of [-1.12, 1.12]) k.wheel(x, 0.48, z, 0.48, 0.3);
+  for (const x of [3.55, -3.1]) for (const s of [-1, 1]) {
+    k.wheel(x, 0.5, s * 1.272, 0.63, 0.014, BLACK, '#0c0d0e');
+    k.wheel(x, 0.48, s * 1.15, 0.48, 0.3);
+  }
+  // Door leaves, sliding upper panes, marker lights, mirrors, wipers, engine grille and rear lamps.
+  for (const [a, b] of doors) for (const x of [a, (a + b) / 2, b]) k.box(6.1 - x - 0.035, 6.1 - x + 0.035, 0.4, 2.42, 1.262, 1.285, BLACK);
+  for (const s of [-1, 1]) {
+    k.box(-5, 5.1, 2.1, 2.125, s * 1.268 - 0.008, s * 1.268 + 0.008, BLACK);
+    k.box(-5.6, 5.3, 0.93, 0.965, s * 1.274 - 0.006, s * 1.274 + 0.006, DARK);
+    for (const x of [5, 0.6, -5.3]) k.box(x - 0.07, x + 0.07, 0.8, 0.86, s * 1.28 - 0.01, s * 1.28 + 0.01, { c: '#d98a1c', g: GLOW.sign });
+    k.bar([5.75, 2.5, s * 1.1], [6.35, 2.35, s * 1.42], 0.025, BLACK, 5);
+    k.box(6.3, 6.4, 1.8, 2.35, s * 1.42 - 0.13, s * 1.42 + 0.13, BLACK);
+    k.box(-6.14, -6.09, 1.32, 1.5, s * 1.02 - 0.08, s * 1.02 + 0.08, { c: '#8c1414', g: GLOW.tail });
+    k.box(-6.08, -6.02, 2.72, 2.8, s * 0.95 - 0.1, s * 0.95 + 0.1, { c: '#8c1414', g: GLOW.tail });
+  }
+  for (const z of [-0.95, 0.1]) k.bar([6.1, 1.4, z], [6, 1.6, z + 0.7], 0.012, BLACK, 4);
+  for (let i = 0; i < 6; i++) k.box(-6.12, -6.08, 0.62 + i * 0.1, 0.67 + i * 0.1, -0.7, 0.7, BLACK);
+  k.box(-6.13, -6.09, 0.42, 0.56, -0.16, 0.16, WHITE);
+  k.box(6.09, 6.16, 0.36, 0.5, -1.15, 1.15, BLACK);
   return k;
 }
 
@@ -53,12 +73,12 @@ function dartCar(): Kit {
       front: flip === 1 ? shaped : plain, rear: flip === -1 ? shaped : plain,
       sides: windows(flip === 1 ? 1.9 : 0.5, L - (flip === -1 ? 1.9 : 0.5), 1.7, 0.16, flip ? [[4.2, 5.5], [9, 10.3]] : [[4.9, 6.3]]),
       paint: { low: Y, wall: WHITE, band: DARK, pillar: DARK, top: WHITE, roof: GREY, door: { c: '#f3d15c' } },
-      face: flip === 1 ? { screen: GLASS, low: Y, top: DARK } : { screen: DARK, low: DARK, top: DARK },
-      back: flip === -1 ? { screen: GLASS, low: Y, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      face: flip === 1 ? { screen: SCREEN, low: Y, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      back: flip === -1 ? { screen: SCREEN, low: Y, top: DARK } : { screen: DARK, low: DARK, top: DARK },
     });
     k.box(x - 3, x + 2.4, 3.55, 3.85, -0.9, 0.9, GREY);
   }
-  k.box(18.55, 18.62, 2.95, 3.2, -0.7, 0.7, AMBER);
+  k.box(18.55, 18.62, 2.95, 3.2, -0.7, 0.7, BLACK);
   trucks(k, [14.6, 5.9, -5.9, -14.6]);
   pantograph(k, 9.5, 3.6);
   return k;
@@ -76,12 +96,12 @@ function houstonCar(): Kit {
       front: flip === 1 ? shaped : plain, rear: flip === -1 ? shaped : plain,
       sides: windows(flip === 1 ? 2.3 : 0.5, L - (flip === -1 ? 2.3 : 0.5), 1.9, 0.14, flip ? [[5.4, 6.7]] : [[1.6, 2.9], [5.1, 6.4]]),
       paint: { low: T, wall: S, band: DARK, pillar: DARK, top: S, roof: GREY, door: GLASS },
-      face: flip === 1 ? { screen: GLASS, low: T, top: DARK } : { screen: DARK, low: DARK, top: DARK },
-      back: flip === -1 ? { screen: GLASS, low: T, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      face: flip === 1 ? { screen: SCREEN, low: T, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      back: flip === -1 ? { screen: SCREEN, low: T, top: DARK } : { screen: DARK, low: DARK, top: DARK },
     });
     k.box(x - 3, x + 2.6, 3.5, 3.85, -0.95, 0.95, S);
   }
-  k.box(13.35, 13.42, 2.62, 2.85, -0.65, 0.65, AMBER);
+  k.box(13.35, 13.42, 2.62, 2.85, -0.65, 0.65, BLACK);
   trucks(k, [9.6, 0, -9.6], 0.36);
   pantograph(k, 5.6, 3.55);
   return k;
@@ -98,8 +118,8 @@ function modernStreetcar(): Kit {
       front: flip === 1 ? shaped : plain, rear: flip === -1 ? shaped : plain,
       sides: windows(flip === 1 ? 1.8 : 0.4, L - (flip === -1 ? 1.8 : 0.4), 1.8, 0.14, flip ? [] : [[2.2, 3.7]]),
       paint: { low: { c: '#1f4fa3' }, wall: WHITE, band: DARK, pillar: DARK, top: { c: '#1f4fa3' }, roof: GREY, door: GLASS },
-      face: flip === 1 ? { screen: GLASS, low: { c: '#1f4fa3' }, top: DARK } : { screen: DARK, low: DARK, top: DARK },
-      back: flip === -1 ? { screen: GLASS, low: { c: '#1f4fa3' }, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      face: flip === 1 ? { screen: SCREEN, low: { c: '#1f4fa3' }, top: DARK } : { screen: DARK, low: DARK, top: DARK },
+      back: flip === -1 ? { screen: SCREEN, low: { c: '#1f4fa3' }, top: DARK } : { screen: DARK, low: DARK, top: DARK },
     });
     k.box(x - 2, x + 1.8, 3.55, 3.95, -0.9, 0.9, GREY);
   }
@@ -117,7 +137,7 @@ function trolley(): Kit {
     front: { len: 1.2, rake: 0, taper: 0.3 }, rear: { len: 1.2, rake: 0, taper: 0.3 },
     sides: windows(1.7, 11.7, 0.85, 0.2, [[0.6, 1.35], [12.05, 12.8]]),
     paint: { low: { c: '#7d2320' }, wall: G, band: C, pillar: C, top: C, roof: { c: '#5d5a52' }, door: G },
-    face: { screen: GLASS, low: G, top: C }, back: { screen: GLASS, low: G, top: C },
+    face: { screen: SCREEN, low: G, top: C }, back: { screen: SCREEN, low: G, top: C },
   });
   k.box(-4.6, 4.6, 3.3, 3.75, -0.6, 0.6, C);
   k.box(-4.9, 4.9, 3.73, 3.82, -0.78, 0.78, { c: '#5d5a52' });
@@ -135,10 +155,10 @@ function stadlerCab(): Kit {
     front: { len: 3.2, rake: 2.3, taper: 0.3 }, rear: { len: 0.2, rake: 0, taper: 0.04 },
     sides: windows(3.6, 19.6, 1.95, 0.16, [[7, 8.4], [14.4, 15.8]]),
     paint: { low: T, wall: WHITE, band: DARK, pillar: DARK, top: WHITE, roof: GREY, door: T },
-    face: { screen: GLASS, low: T, top: DARK }, back: { screen: DARK, low: DARK, top: DARK },
+    face: { screen: SCREEN, low: T, top: DARK }, back: { screen: DARK, low: DARK, top: DARK },
   });
   k.box(-7, 2.5, 3.9, 4.25, -1.05, 1.05, GREY);
-  k.box(7.1, 7.18, 3.05, 3.3, -0.55, 0.55, AMBER);
+  k.box(7.1, 7.18, 3.05, 3.3, -0.55, 0.55, BLACK);
   trucks(k, [6.4, -8.6]);
   return k;
 }
@@ -179,7 +199,7 @@ function loco(low: Coat, wall: Coat, stripe: Coat, top: Coat): Kit {
     front: { len: 2.4, rake: 1.5, taper: 0.2 }, rear: { len: 0.4, rake: 0.1, taper: 0.05 },
     sides: [[2.2, 3.2, 'win']],
     paint: { low, wall, band: stripe, top, roof: GREY },
-    face: { screen: GLASS, low, top }, back: { screen: DARK, low: wall, top },
+    face: { screen: SCREEN, low, top }, back: { screen: DARK, low: wall, top },
   });
   for (let i = 0; i < 3; i++) k.box(-7.5 + i * 3.2, -5.2 + i * 3.2, 4.3, 4.65, -0.9, 0.9, DARK);
   k.box(-3, 3, 0.4, 0.95, -1.2, 1.2, DARK);
@@ -280,6 +300,13 @@ function airliner(): Kit {
   return k;
 }
 
+/** The cabin with the wing outside, as seen from a window seat behind it. */
+function planeCabin(): Kit {
+  const k = cabin(new Kit());
+  wing(k, 6.2, 1.7, 17, 8.2, 4.4, 2.6, 1.5, 0.75, { c: '#c4c9cc' }, T);
+  return k;
+}
+
 /** Business jets and small airliners with engines on the tail. */
 function smallJet(): Kit {
   const k = new Kit();
@@ -328,24 +355,24 @@ function helicopter(): Kit {
   return k;
 }
 
-function car(): Kit {
+export function car(): Kit {
   const k = new Kit();
   body(k, {
     length: 4.7, width: 1.85, y: [0.28, 0.92, 1.36, 1.46], front: { len: 1.9, rake: 1.75, taper: 0.12 }, rear: { len: 1.2, rake: 0.95, taper: 0.1 },
     sides: [[1.2, 2.45, 'win'], [2.52, 3.9, 'win']], paint: { low: T, wall: T, band: T, pillar: T, top: T, roof: T },
-    face: { screen: GLASS, low: T, top: T }, back: { screen: GLASS, low: T, top: T },
+    face: { screen: SCREEN, low: T, top: T }, back: { screen: SCREEN, low: T, top: T },
   });
   for (const x of [1.45, -1.4]) for (const z of [-0.82, 0.82]) k.wheel(x, 0.33, z, 0.33, 0.22);
   return k;
 }
 
 /** Crew cab pickup. This is Texas. */
-function pickup(): Kit {
+export function pickup(): Kit {
   const k = new Kit();
   body(k, {
     x: 0.35, length: 3.2, width: 2, y: [0.5, 1.25, 1.82, 1.95], front: { len: 0.8, rake: 0.7, taper: 0.06 }, rear: { len: 0.4, rake: 0.2, taper: 0.05 },
     sides: [[0.6, 1.6, 'win'], [1.68, 2.8, 'win']], paint: { low: T, wall: T, band: T, pillar: T, top: T, roof: T },
-    face: { screen: GLASS, low: T, top: T }, back: { screen: GLASS, low: T, top: T },
+    face: { screen: SCREEN, low: T, top: T }, back: { screen: SCREEN, low: T, top: T },
   });
   k.box(1.6, 2.95, 0.5, 1.22, -0.97, 0.97, T);
   k.box(-2.95, -1.2, 0.5, 0.75, -0.97, 0.97, T);
@@ -363,7 +390,7 @@ function semi(): Kit {
   const k = new Kit();
   body(k, {
     x: 8.2, length: 4.4, width: 2.45, y: [0.6, 1.9, 2.75, 3.6], front: { len: 1.4, rake: 1.1, taper: 0.12 }, sides: [[1.2, 2.2, 'win']],
-    paint: { low: T, wall: T, band: T, top: T, roof: T }, face: { screen: GLASS, low: T, top: T }, back: { screen: DARK, low: DARK, top: T },
+    paint: { low: T, wall: T, band: T, top: T, roof: T }, face: { screen: SCREEN, low: T, top: T }, back: { screen: DARK, low: DARK, top: T },
   });
   k.box(-9.6, 5.6, 1.15, 4.05, -1.28, 1.28, WHITE);
   for (const s of [-1, 1]) k.box(-9.66, -9.6, 1.2, 1.4, s * 1.05 - 0.15, s * 1.05 + 0.15, { c: '#8c1414', g: GLOW.tail });
@@ -375,8 +402,10 @@ export const MODELS = {
   bus, dartCar, houstonCar, modernStreetcar, trolley, stadlerCab, stadlerPower, stadlerCoach, bilevel, superliner,
   treLoco: () => loco({ c: '#1c3f7c' }, WHITE, { c: '#c9202c' }, WHITE),
   amtrakLoco: () => loco({ c: '#16335f' }, { c: '#c9ced1' }, { c: '#1d4b8f' }, { c: '#16335f' }),
+  dartCarRear: () => dartCar().trailing(),
+  stadlerCabRear: () => stadlerCab().trailing(),
   airliner, smallJet, propeller, helicopter, car, pickup, semi,
-  ...ROOMS,
+  ...ROOMS, planeCabin, planeCockpit: cockpit,
 };
 export type ModelName = keyof typeof MODELS;
 const cache = new Map<ModelName, THREE.BufferGeometry>();
@@ -402,6 +431,12 @@ export interface Seat {
   eye: [number, number, number];
 }
 
+/** Where the lit destination sign is on the front car: distance ahead of its middle, height, width and height of the panel, and how far it leans back per metre. */
+export type Panel = [x: number, y: number, w: number, h: number, lean: number];
+export const DESTINATION: Partial<Record<ModelName, Panel>> = {
+  bus: [5.861, 2.7, 1.72, 0.27, 0.188], dartCar: [18.678, 3.075, 1.34, 0.21, 0.405], houstonCar: [13.768, 2.735, 1.24, 0.2, 0.617], stadlerCab: [8.445, 3.175, 1.04, 0.21, 0.939],
+};
+
 export interface Consist {
   units: Unit[];
   /** The driver's place and a window seat on the right. */
@@ -412,6 +447,12 @@ export interface Consist {
   /** What rolls on this line, for the detail panel. */
   about: { name: string; facts: [string, string][]; note?: string };
 }
+
+/** Where the headlights are, for everything that lights the road ahead: metres in front of the model's middle. */
+export const BEAM: Partial<Record<ModelName, number>> = {
+  bus: 6.1, car: 2.3, pickup: 2.9, semi: 10.2, dartCar: 19.2, houstonCar: 14.6, modernStreetcar: 10, trolley: 6.8, stadlerCab: 9.9, treLoco: 10.2, amtrakLoco: 10.2,
+  busRoom: 6.1, dartRoom: 6.6, houstonRoom: 5.2, tramRoom: 3.4, trolleyRoom: 6.8, stadlerRoom: 9.9, locoRoom: 10.2,
+};
 
 const u = (model: ModelName, length: number, flip = false): Unit => ({ model, length, flip });
 const place = (room: ModelName, eye: Seat['eye'], unit = 0, at = 0): Seat => ({ unit, room, at, eye });
@@ -430,17 +471,21 @@ export function consistFor(agency: string, short: string, mode: Mode): Consist {
     return consist([u('amtrakLoco', 21), ...Array.from({ length: coaches }, () => u('superliner', 26.4))], [place('locoRoom', [7.75, 3.12, -0.75]), place('superlinerRoom', [2.55, 3.62, 1.02], 2)], '#1d4b8f', 'Amtrak Superliner train', [['Coach height', '16 ft 2 in'], ['Coach length', '85 ft'], ['Top speed', '100 mph'], ['Decks', 'Two']], 'Two-deck cars built for long distances in the West.');
   }
   if (mode === 'lightrail' && agency === 'metro') return consist([u('houstonCar', 29.6)], [place('houstonRoom', [3, 1.98, -0.25], 0, 9.4), place('houstonRoom', [-3.4, 1.86, 0.84], 0, 9.4)], short === '700' ? '#d5202b' : short === '800' ? '#3e7e00' : '#5a2a91', 'METRORail light rail', [['Built by', 'Siemens, CAF'], ['Length', '96 ft'], ['Power', '750 V overhead'], ['Opened', '2004']], 'The Red Line runs in the street through downtown and the Medical Center.');
-  if (mode === 'lightrail') return consist([u('dartCar', 38.8), u('dartCar', 38.8, true)], [place('dartRoom', [4.6, 2.4, -0.3], 0, 12.6), place('dartRoom', [0.35, 2.3, 0.86], 0, 12.6)], '#ffc81f', 'DART light rail, two cars', [['Built by', 'Kinki Sharyo'], ['Length', '124 ft a car'], ['Top speed', '65 mph'], ['Opened', '1996']], 'High-floor cars from the nineties, lengthened with a low middle section.');
+  if (mode === 'lightrail') return consist([u('dartCar', 38.8), u('dartCarRear', 38.8, true)], [place('dartRoom', [4.6, 2.4, -0.3], 0, 12.6), place('dartRoom', [0.35, 2.3, 0.86], 0, 12.6)], '#ffc81f', 'DART light rail, two cars', [['Built by', 'Kinki Sharyo'], ['Length', '124 ft a car'], ['Top speed', '65 mph'], ['Opened', '1996']], 'High-floor cars from the nineties, lengthened with a low middle section.');
   if (mode === 'streetcar' && /620|dallas/i.test(short)) return consist([u('modernStreetcar', 20.4)], [place('tramRoom', [1.3, 1.98, -0.25], 0, 6.6), place('tramRoom', [-1.7, 1.86, 0.78], 0, 6.6)], '#1f4fa3', 'Dallas Streetcar', [['Built by', 'Brookville'], ['Length', '66 ft'], ['Power', 'Wire and battery'], ['Opened', '2015']], 'Drops its pantograph and crosses the Houston Street Viaduct on battery power.');
   if (mode === 'streetcar') return consist([u('trolley', 13.4)], [place('trolleyRoom', [5.2, 2.5, -0.2]), place('trolleyRoom', [0.1, 2.28, 0.78])], '#1f5b3a', 'McKinney Avenue trolley', [['Fare', 'Free'], ['Oldest car', '1909'], ['Power', '600 V overhead'], ['Line opened', '1989']], 'Restored antique streetcars. Each car looks different.');
-  if (mode === 'commuter' && agency === 'capmetro') return consist([u('stadlerCab', 20), u('stadlerPower', 6.6), u('stadlerCab', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], '#c8202f', 'CapMetro Rail', [['Built by', 'Stadler, GTW 2/6'], ['Power', 'Diesel-electric'], ['Line', '32 miles'], ['Opened', '2010']], 'The engine sits in the short module in the middle.');
+  if (mode === 'commuter' && agency === 'capmetro') return consist([u('stadlerCab', 20), u('stadlerPower', 6.6), u('stadlerCabRear', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], '#c8202f', 'CapMetro Rail', [['Built by', 'Stadler, GTW 2/6'], ['Power', 'Diesel-electric'], ['Line', '32 miles'], ['Opened', '2010']], 'The engine sits in the short module in the middle.');
   if (mode === 'commuter' && /tre/i.test(short) && !/tex/i.test(short)) return consist([u('treLoco', 20.9), u('bilevel', 26), u('bilevel', 26), u('bilevel', 26)], [place('locoRoom', [7.75, 3.12, -0.75]), place('bilevelRoom', [2.6, 3.32, 1], 2)], '#1c3f7c', 'Trinity Railway Express', [['Coaches', 'Bombardier BiLevel'], ['Power', 'Diesel'], ['Links', 'Dallas and Fort Worth'], ['Opened', '1996']], 'Runs push-pull: the engine stays at the same end both ways.');
   if (mode === 'commuter') {
     const silver = !/tex/i.test(short);
-    return consist([u('stadlerCab', 20), u('stadlerCoach', 17), u('stadlerPower', 6.6), u('stadlerCoach', 17), u('stadlerCab', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], silver ? '#9aa4ad' : '#1d5fae', silver ? 'DART Silver Line' : 'TEXRail', [['Built by', 'Stadler, FLIRT'], ['Power', 'Diesel-electric'], ['Links', silver ? 'Plano and DFW Airport' : 'Fort Worth and DFW Airport'], ['Opened', silver ? '2025' : '2019']]);
+    return consist([u('stadlerCab', 20), u('stadlerCoach', 17), u('stadlerPower', 6.6), u('stadlerCoach', 17), u('stadlerCabRear', 20, true)], [place('stadlerRoom', [6.9, 2.15, -0.3]), place('stadlerRoom', [-1.3, 2.08, 0.98])], silver ? '#9aa4ad' : '#1d5fae', silver ? 'DART Silver Line' : 'TEXRail', [['Built by', 'Stadler, FLIRT'], ['Power', 'Diesel-electric'], ['Links', silver ? 'Plano and DFW Airport' : 'Fort Worth and DFW Airport'], ['Opened', silver ? '2025' : '2019']]);
   }
-  return consist([u('bus', 12.2)], [place('busRoom', [4.72, 1.86, -0.62]), place('busRoom', [1.3, 1.62, 0.82])], BUS_TINT[agency] ?? '#2f46b8', 'City bus', [['Length', '40 ft'], ['Bike rack', 'On the front']], 'Drawn as a standard 40-foot bus.');
+  return consist([u('bus', 12.2)], [place('busRoom', [4.45, 1.86, -0.62]), place('busRoom', [1.22, 1.62, 0.66])], BUS_TINT[agency] ?? '#2f46b8', 'City bus', [['Length', '40 ft'], ['Bike rack', 'On the front']], 'Drawn as a standard 40-foot bus.');
 }
+
+/** Seats on a plane. Smaller jets borrow the airliner's cabin at their own size. */
+export const PLANE_CAB = place('planeCockpit', [16.25, 4.2, -0.42]);
+export const PLANE_SEAT = place('planeCabin', [-3.72, 4.04, 1.44]);
 
 const AIRLINE: Record<string, string> = {
   SWA: '#304cb2', AAL: '#b61f2e', ENY: '#b61f2e', PSA: '#b61f2e', UAL: '#1b4f9c', SKW: '#1b4f9c', DAL: '#a6192e', NKS: '#ffe600', FFT: '#1f7a3d', ASA: '#0f3b5f', JBU: '#1d3c8f',

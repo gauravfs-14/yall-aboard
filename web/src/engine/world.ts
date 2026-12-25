@@ -8,11 +8,11 @@ import { clock } from './clock.ts';
 import { Fleet, type Aircraft, type Pick, type Vehicle } from './fleet.ts';
 import { Frame, latOf, lonOf, offset } from './frame.ts';
 import { Instances, pose } from './instances.ts';
-import type { Seat } from './models.ts';
+import { PLANE_CAB, PLANE_SEAT, type Seat } from './models.ts';
 import { Landmarks, LANDMARKS } from './landmarks.ts';
 import { CYCLE } from '../../../shared/roads.ts';
 import { Lights, shared, skyPass, turfMaterial } from './light.ts';
-import { buildStyle, paintGround, roadsOnMap } from './style.ts';
+import { buildStyle, dryness, paintGround, roadsOnMap } from './style.ts';
 import { lightFor, type LightMode } from './sun.ts';
 import { Traffic } from './traffic.ts';
 
@@ -66,6 +66,7 @@ export class World {
   private eye = new THREE.Vector3();
   private project = new THREE.Matrix4();
   private painted = NaN;
+  private paintedDry = 0;
   private anchor: Point | null = null;
   private lastFrame = 0;
   private slow = 0;
@@ -214,9 +215,19 @@ export class World {
     x.divideScalar(fx);
     y.divideScalar(fy);
     const cam = this.camera;
+    // The map's matrices are too coarse for a dashboard at arm's length, least of all miles up. Inside, the eye comes from the seat itself.
+    const sat = this.ride && this.fleet.inside;
+    const who = sat && (this.fleet.vehicles.get(sat.id) ?? this.fleet.planes.get(sat.id));
+    if (sat && who && this.ride) {
+      const g = this.gaze(this.ride, who, sat.seat);
+      this.eye.copy(g.eye);
+      f.copy(g.look);
+      x.set(-f.z, 0, f.x).normalize();
+      y.crossVectors(x, f);
+    }
     cam.matrixWorld.makeBasis(x, y, f.clone().negate()).setPosition(this.eye);
     cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
-    const near = this.fleet.inside ? 0.12 : Math.max(0.4, this.eye.y * 0.04);
+    const near = this.fleet.inside ? 0.12 : this.ride?.ready ? 1 : Math.max(0.4, this.eye.y * 0.04);
     const far = Math.max(60_000, this.eye.y * 12);
     cam.projectionMatrix.set(fx, 0, -ox, 0, 0, fy, -oy, 0, 0, 0, -(far + near) / (far - near), (-2 * far * near) / (far - near), 0, 0, -1, 0);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
@@ -238,10 +249,14 @@ export class World {
     this.tune(dt, zoom);
 
     this.sun = lightFor(this.light, clock.now(), c.lng, c.lat);
-    this.lights.set(this.sun);
-    if (!(Math.abs(this.sun.altitude - this.painted) < 0.006) && (this.sun.altitude > -0.25 || !(this.painted < -0.25))) {
+    // Close up the ground belongs to the place. From far away the whole state has one colour.
+    const dry = zoom > 9 ? dryness(c.lng) : 0;
+    this.lights.set(this.sun, dry);
+    const moved = Math.abs(dry - this.paintedDry) > 0.04;
+    if (moved || !(Math.abs(this.sun.altitude - this.painted) < 0.006) && (this.sun.altitude > -0.25 || !(this.painted < -0.25))) {
       this.painted = this.sun.altitude;
-      queueMicrotask(() => paintGround(this.map, this.sun.altitude));
+      this.paintedDry = dry;
+      queueMicrotask(() => paintGround(this.map, this.sun.altitude, dry));
     }
 
     const canvas = this.map.getCanvas();
@@ -289,7 +304,9 @@ export class World {
     const u = (this.sky.material as THREE.ShaderMaterial).uniforms;
     u.uInverse.value.copy(this.project).invert();
     u.uEye.value.copy(this.eye);
-    u.uGap.value = 0.15 * Math.tan(((90 - Math.min(89, this.map.getPitch())) * Math.PI) / 180);
+    u.uLand.value.copy(this.lights.land);
+    // Only a tilted view reaches that edge. Seen from above there is none to hide.
+    u.uGap.value = 0.15 * Math.tan(((90 - Math.min(89, Math.max(60, this.map.getPitch()))) * Math.PI) / 180);
 
     const r = this.renderer;
     r.resetState();
@@ -470,6 +487,8 @@ export class World {
     this.fleet.wall = performance.now();
     const v = r.pick.kind === 'vehicle' ? this.fleet.vehicles.get(r.pick.id) : undefined;
     if (v) this.fleet.advance(v, this.frame);
+    const plane = r.pick.kind === 'plane' ? this.fleet.planes.get(r.pick.id) : undefined;
+    if (plane) this.fleet.glide(plane);
     const at = this.locate(r.pick);
     if (!at) return this.stopRide();
     r.heading += angle(r.heading, at.heading) * 0.045;
@@ -482,8 +501,10 @@ export class World {
       Object.assign(shot, { eye: mp(r.from.eye, shot.eye), aim: mp(r.from.aim, shot.aim), eyeAlt: mix(r.from.eyeAlt, shot.eyeAlt), aimAlt: mix(r.from.aimAlt, shot.aimAlt) });
     }
     // Step inside once the camera has arrived there.
-    const seat = v && (r.view === 'cab' || r.view === 'window') ? (r.view === 'cab' ? v.consist.cab : v.consist.seat) : null;
-    this.fleet.inside = seat && v && t > 0.93 ? { id: v.id, seat } : null;
+    const indoors = r.view === 'cab' || r.view === 'window';
+    const jet = plane && cabinScale(plane) > 0 ? plane : undefined;
+    const seat = !indoors ? null : v ? (r.view === 'cab' ? v.consist.cab : v.consist.seat) : jet ? (r.view === 'cab' ? PLANE_CAB : PLANE_SEAT) : null;
+    this.fleet.inside = seat && t > 0.93 ? { id: r.pick.id, seat, scale: jet && cabinScale(jet) } : null;
     this.lens(seat ? 58 : r.view === 'chase' ? 44 : 37);
     const o = this.map.calculateCameraOptionsFromTo(new LngLat(...shot.eye), shot.eyeAlt, new LngLat(...shot.aim), shot.aimAlt);
     this.map.jumpTo({ ...o, pitch: Math.min(85, o.pitch ?? 60), padding: this.fleet.inside ? { top: 0, bottom: 0, left: 0, right: 0 } : aside() });
@@ -496,17 +517,28 @@ export class World {
   }
 
   /** From a seat inside: the eye is fixed to the car, and looks along it unless the rider turns their head. */
-  private inside(r: NonNullable<World['ride']>, v: Vehicle, seat: Seat): Shot {
-    const p = this.fleet.place(v, this.frame, seat.unit);
-    const m = pose(new THREE.Matrix4(), p.x, p.y, p.z, p.dx, p.dy, p.dz);
+  private gaze(r: NonNullable<World['ride']>, v: Vehicle | Aircraft, seat: Seat): { eye: THREE.Vector3; look: THREE.Vector3 } {
+    const m = new THREE.Matrix4();
+    if ('alt' in v) this.fleet.attitude(v, this.frame, m, cabinScale(v));
+    else {
+      const p = this.fleet.place(v, this.frame, seat.unit);
+      pose(m, p.x, p.y, p.z, p.dx, p.dy, p.dz);
+    }
     const eye = new THREE.Vector3(seat.at + seat.eye[0], seat.eye[1], seat.eye[2]).applyMatrix4(m);
     const cab = r.view === 'cab';
-    const yaw = ((cab ? r.yaw : r.yaw + 58) * Math.PI) / 180;
-    const drop = Math.tan(((cab ? 5.5 : 7) - r.tilt * 0.6) * (Math.PI / 180));
-    const far = new THREE.Vector3(Math.cos(yaw) * 20, -20 * Math.max(0.088, drop), Math.sin(yaw) * 20).transformDirection(m).multiplyScalar(20);
+    const yaw = ((cab ? r.yaw : r.yaw + ('alt' in v ? 82 : 58)) * Math.PI) / 180;
+    const drop = Math.tan(((cab ? 8.5 : 7) - r.tilt * 0.6) * (Math.PI / 180));
+    // The map cannot look up, so neither does the rider: five degrees below level is the limit.
+    const look = new THREE.Vector3(Math.cos(yaw), -Math.max(0.088, drop), Math.sin(yaw)).transformDirection(m);
+    look.y = Math.min(look.y, -0.088);
+    return { eye, look: look.normalize() };
+  }
+
+  private inside(r: NonNullable<World['ride']>, v: Vehicle | Aircraft, seat: Seat): Shot {
+    const { eye, look } = this.gaze(r, v, seat);
     const f = this.frame;
     const at = (x: number, z: number): Point => [lonOf(f.mx + x / f.scale), latOf(f.my + z / f.scale)];
-    return { eye: at(eye.x, eye.z), eyeAlt: eye.y, aim: at(eye.x + far.x, eye.z + far.z), aimAlt: eye.y + far.y };
+    return { eye: at(eye.x, eye.z), eyeAlt: eye.y, aim: at(eye.x + look.x * 20, eye.z + look.z * 20), aimAlt: eye.y + look.y * 20 };
   }
 
   private shot(r: NonNullable<World['ride']>, at: NonNullable<ReturnType<World['locate']>>): Shot {
@@ -514,6 +546,7 @@ export class World {
     const h = r.heading + r.yaw;
     const bus = at.v?.mode === 'bus';
     if (at.v && (r.view === 'cab' || r.view === 'window')) return this.inside(r, at.v, r.view === 'cab' ? at.v.consist.cab : at.v.consist.seat);
+    if (at.a && cabinScale(at.a) > 0 && (r.view === 'cab' || r.view === 'window')) return this.inside(r, at.a, r.view === 'cab' ? PLANE_CAB : PLANE_SEAT);
     if (r.view === 'cab') {
       const nose = at.a ? at.size * 0.55 + 3 : at.size / 2 + 1.2;
       const y = at.alt + (at.a ? 4.5 : bus ? 2.3 : 3);
@@ -579,6 +612,11 @@ export class World {
   home() {
     this.map.fitBounds(HOME.bounds, { padding: framing(), pitch: 0, bearing: 0, duration: 2600 });
   }
+}
+
+/** Size of the cabin compared with an airliner's. Zero for small propeller planes and helicopters, which have none. */
+function cabinScale(a: Aircraft): number {
+  return a.model.model === 'airliner' ? a.scale : a.model.model === 'smallJet' ? 0.5 : 0;
 }
 
 /** What the panel and the timeline cover during a ride. The vehicle sits in the middle of the rest. */

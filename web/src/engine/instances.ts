@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { material } from './light.ts';
-import { modelGeometry, type ModelName } from './models.ts';
+import { beamMaterial, material, shared } from './light.ts';
+import { BEAM, modelGeometry, type ModelName } from './models.ts';
 
 /** One instanced mesh per vehicle model, refilled every frame. */
 export class Instances {
@@ -9,16 +9,24 @@ export class Instances {
   private mat: THREE.MeshLambertMaterial;
   private limit: number;
   private ghost: boolean;
+  private beams: THREE.InstancedMesh | null = null;
 
   /** A ghost pool shows through the ground, for trains in tunnels. */
   constructor(limit = 400, ghost = false) {
     this.limit = limit;
     this.ghost = ghost;
+    if (!ghost) {
+      this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(34, 13).rotateX(-Math.PI / 2).translate(17, 0.07, 0), beamMaterial(), 900);
+      this.beams.frustumCulled = false;
+      this.beams.renderOrder = -2.9;
+      this.group.add(this.beams);
+    }
     this.mat = material('model', ghost ? { transparent: true, opacity: 0.6, depthTest: false } : {});
   }
 
   begin() {
     for (const p of this.pools.values()) p.n = 0;
+    if (this.beams) this.beams.count = 0;
   }
 
   add(model: ModelName, m: THREE.Matrix4, tint: THREE.Color) {
@@ -40,6 +48,8 @@ export class Instances {
     p.mesh.setMatrixAt(p.n, m);
     p.tint.setXYZ(p.n, tint.r, tint.g, tint.b);
     p.n++;
+    const front = BEAM[model];
+    if (front !== undefined && this.beams && shared.uNight.value > 0.2 && this.beams.count < 900) this.beams.setMatrixAt(this.beams.count++, ahead.makeTranslation(front, 0, 0).premultiply(m));
   }
 
   end() {
@@ -49,9 +59,11 @@ export class Instances {
       p.mesh.instanceMatrix.needsUpdate = true;
       p.tint.needsUpdate = true;
     }
+    if (this.beams) this.beams.instanceMatrix.needsUpdate = true;
   }
 }
 
+const ahead = new THREE.Matrix4();
 const fwd = new THREE.Vector3();
 const up = new THREE.Vector3(0, 1, 0);
 const right = new THREE.Vector3();

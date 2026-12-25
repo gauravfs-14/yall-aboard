@@ -3,7 +3,7 @@ import * as THREE from 'three';
 type V3 = [number, number, number];
 /** A colour, or 'tint' for paint that is chosen per vehicle. */
 export type Paint = string | 'tint';
-export const GLOW = { none: 0, glass: 1, head: 2, tail: 3, sign: 4, green: 5, yellow: 6, red: 7, inside: 8, dial: 9 } as const;
+export const GLOW = { none: 0, glass: 1, head: 2, tail: 3, sign: 4, green: 5, yellow: 6, red: 7, inside: 8, dial: 9, screen: 10 } as const;
 type Glow = (typeof GLOW)[keyof typeof GLOW];
 
 export interface Coat {
@@ -109,6 +109,20 @@ export class Kit {
     for (const v of o.a) this.a.push(v);
   }
 
+  /** Switches the lamps off, for a parked car. */
+  dark() {
+    for (let i = 0; i < this.a.length; i += 2) if (this.a[i] === GLOW.head || this.a[i] === GLOW.tail) this.a[i] = GLOW.none;
+  }
+
+  /** Turns the front lamps red, for a cab that trails. */
+  trailing(): this {
+    for (let i = 0; i < this.a.length; i += 2) if (this.a[i] === GLOW.head) {
+      this.a[i] = GLOW.tail;
+      this.c.splice((i / 2) * 3, 3, 0.55, 0.08, 0.08);
+    }
+    return this;
+  }
+
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
@@ -143,6 +157,8 @@ export interface BodySpec {
   back?: { screen?: Coat; low?: Coat; top?: Coat };
   /** Horizontal line where the lower paint stops. */
   skirt?: number;
+  /** Doors on the right only, as on a bus. The other side has windows there. */
+  kerbside?: boolean;
   /** Centre of the body along x. */
   x?: number;
 }
@@ -181,11 +197,11 @@ export function body(k: Kit, s: BodySpec) {
     const m = (a + b) / 2;
     const kind = s.sides.find(([p, q]) => m >= p && m <= q)?.[2] ?? 'blank';
     const P = s.paint;
-    for (let i = 0; i < prof.length - 1; i++) {
+    for (let i = 0; i < prof.length - 1; i++) for (const side of [-1, 1]) {
       let coat = [P.low, P.low, P.wall, P.band ?? P.wall, P.top, P.roof, P.roof][i];
-      if (i === 3) coat = kind === 'win' ? (P.glass ?? GLASS) : kind === 'door' ? (P.glass ?? GLASS) : (P.pillar ?? P.band ?? P.wall);
-      if (kind === 'door' && (i === 2 || i === 1)) coat = P.door ?? P.glass ?? GLASS;
-      for (const side of [-1, 1]) k.quad(point(a, i, side), point(b, i, side), point(b, i + 1, side), point(a, i + 1, side), [point(m, i, 0)[0], mid[1], 0], coat);
+      if (i === 3) coat = kind === 'blank' ? (P.pillar ?? P.band ?? P.wall) : (P.glass ?? GLASS);
+      if (kind === 'door' && (i === 2 || i === 1) && !(s.kerbside && side < 0)) coat = P.door ?? P.glass ?? GLASS;
+      k.quad(point(a, i, side), point(b, i, side), point(b, i + 1, side), point(a, i + 1, side), [point(m, i, 0)[0], mid[1], 0], coat);
     }
   }
   for (const [at, look, sign] of [[0, s.face, 1], [L, s.back, -1]] as const) {
