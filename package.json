@@ -13,7 +13,10 @@
     "build": "vite build",
     "start": "NODE_ENV=production node server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\"",
+    "build:cloud": "vite build --mode cloud --outDir ../dist-cloud && node cloud/pack.ts",
+    "preview": "npm run build:cloud && wrangler dev --port 8788",
+    "deploy": "npm run build:cloud && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/overpass": "^5.3.1",
@@ -39,6 +42,7 @@
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
   }
 }

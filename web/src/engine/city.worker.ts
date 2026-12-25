@@ -5,6 +5,7 @@
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import earcut from 'earcut';
 import { PbfReader } from 'pbf';
+import { unpack } from '../unpack.ts';
 import { FLAG, KLASS, ROAD_UNITS, type RoadTile, type TileEdge } from '../../../shared/roads.ts';
 import { pave, surroundings, within, type Streets } from './streets.ts';
 
@@ -26,7 +27,7 @@ export interface CityTile {
 export interface CityRequest {
   key: string;
   url: string;
-  /** Streets from our own server. Null there means the area is outside the network. */
+  /** Address of our own streets. Empty, or null in the answer, means the area is outside the network. */
   streets: string;
   /** Bus stops in tile metres. */
   stops: [number, number][];
@@ -207,7 +208,7 @@ function fromMap(l: VectorTileLayer | undefined): RoadTile {
 }
 
 async function build(req: CityRequest): Promise<CityTile> {
-  const [res, own] = await Promise.all([fetch(req.url), fetch(req.streets).then((r) => (r.ok ? (r.json() as Promise<RoadTile | null>) : null)).catch(() => null)]);
+  const [res, own] = await Promise.all([fetch(req.url), req.streets ? unpack<RoadTile | null>(req.streets).catch(() => null) : null]);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const tile = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())));
   const rand = rng(Math.round(req.lon * 1e4) * 7919 + Math.round(req.lat * 1e4));

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { PLANES_BY } from '../source.ts';
 import { useStore } from '../store.ts';
 
 export function About({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -55,7 +56,10 @@ export function About({ open, onClose }: { open: boolean; onClose: () => void })
         <p className="quiet">On the map, right-drag or Ctrl-drag to turn and tilt. On a phone, use two fingers.</p>
         <h3>Sources</h3>
         <p>
-          Timetables from each agency. Map {a('https://openfreemap.org', 'OpenFreeMap')}, © {a('https://openmaptiles.org', 'OpenMapTiles')}, © {a('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}. Aircraft {a('https://adsb.lol', 'adsb.lol')} (ODbL), flight routes {a('https://www.adsbdb.com', 'adsbdb')}. Trains {a('https://amtraker.com', 'Amtraker')}. Traffic {a('https://its.txdot.gov', 'TxDOT')}. Relief {a('https://github.com/tilezen/joerd/blob/master/docs/attribution.md', 'Terrain Tiles')}. State outline, US Census Bureau.
+          Timetables from each agency. Map {a('https://openfreemap.org', 'OpenFreeMap')}, © {a('https://openmaptiles.org', 'OpenMapTiles')}, © {a('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}. Aircraft {a(`https://${PLANES_BY}`, PLANES_BY)}{PLANES_BY === 'adsb.lol' && ' (ODbL)'}. Trains {a('https://amtraker.com', 'Amtraker')} ({a('https://opendatacommons.org/licenses/by/1-0/', 'ODC-By')}). Traffic {a('https://its.txdot.gov', 'TxDOT')}. Relief {a('https://github.com/tilezen/joerd/blob/master/docs/attribution.md', 'Terrain Tiles')}. State outline, US Census Bureau.
+        </p>
+        <p>
+          Data provided by VIA Metropolitan Transit. Data is provided by permission of The Metropolitan Transit Authority of Harris County, Texas. Agency data has been modified: routes are moved onto mapped roads and tracks, and names are shortened.
         </p>
         <button className="solid" onClick={onClose}>
           Close

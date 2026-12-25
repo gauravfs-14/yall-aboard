@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getOff, goLive, ride, select, setSpeed, world } from '../app.ts';
 import type { RideView } from '../engine/world.ts';
+import { PLANES_BY } from '../source.ts';
 import { get, set, useStore } from '../store.ts';
 import { About } from './About.tsx';
 import { Controls } from './Controls.tsx';
@@ -9,6 +10,20 @@ import { Guide } from './Guide.tsx';
 import { Timeline } from './Timeline.tsx';
 
 export const VIEWS: [RideView, string][] = [['chase', 'Behind'], ['cab', 'Up front'], ['window', 'Window'], ['above', 'Above']];
+
+/** The sources whose terms ask to be named on the map itself. */
+function Credit() {
+  const to = (href: string, text: string) => (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {text}
+    </a>
+  );
+  return (
+    <p className="credit">
+      © {to('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} {to('https://openfreemap.org', 'OpenFreeMap')} © {to('https://openmaptiles.org', 'OpenMapTiles')}, trains {to('https://amtraker.com', 'Amtraker')}, planes {to(`https://${PLANES_BY}`, PLANES_BY)}
+    </p>
+  );
+}
 
 export function App() {
   const clean = useStore((s) => s.clean);
@@ -47,9 +62,12 @@ export function App() {
 
   if (clean)
     return (
-      <button className="sign small unhide" onClick={() => set({ clean: false })}>
-        Show controls
-      </button>
+      <>
+        <button className="sign small unhide" onClick={() => set({ clean: false })}>
+          Show controls
+        </button>
+        <Credit />
+      </>
     );
   return (
     <>
@@ -69,6 +87,7 @@ export function App() {
         </div>
       )}
       <Timeline />
+      <Credit />
       {problem && (
         <p className="sign warn toast" role="status">
           {problem}

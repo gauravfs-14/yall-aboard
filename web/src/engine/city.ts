@@ -4,6 +4,7 @@ import CityWorker from './city.worker.ts?worker';
 import { latOf, lonOf, mercX, mercY, type Frame } from './frame.ts';
 import { furniture } from './furniture.ts';
 import { glowMaterial, groundMaterial, lampMaterial, material, shared, waterMaterial } from './light.ts';
+import { streets } from '../source.ts';
 import type { Surface } from './streets.ts';
 
 const Z = 14;
@@ -186,7 +187,7 @@ export class City {
     const stops = this.stops
       .map(([a, b]): [number, number] => [(mercX(a) - x / N) * scale, (mercY(b) - y / N) * scale])
       .filter(([a, b]) => a >= 0 && b >= 0 && a < scale / N && b < scale / N);
-    const req: CityRequest = { key, url: this.url.replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)), size: scale / N, lon, lat, clear, streets: `${location.origin}/api/streets/${key}`, stops };
+    const req: CityRequest = { key, url: this.url.replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)), size: scale / N, lon, lat, clear, streets: streets(key), stops };
     this.workers[this.next++ % this.workers.length].postMessage(req);
   }
 

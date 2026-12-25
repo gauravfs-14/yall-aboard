@@ -1,18 +1,13 @@
 import { cumulative, decodeLine, type LngLat } from '../../shared/geo.ts';
-import type { AgencyInfo, DayProfile, Departure, FlightRoute, LiveResponse, Mode, Network, Plane, TrafficResponse, TripDetail } from '../../shared/types.ts';
+import type { AgencyInfo, DayProfile, Departure, LiveResponse, Mode, Network, Plane, TrafficResponse, TripDetail } from '../../shared/types.ts';
 import { clock, serviceDate } from './engine/clock.ts';
 import type { LightMode } from './engine/sun.ts';
 import { speedColor } from './engine/traffic.ts';
 import { World, type RideView } from './engine/world.ts';
+import { json } from './source.ts';
 import { get, set, type Selection } from './store.ts';
 
 export let world: World;
-
-async function json<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
 
 /* ---------- Start-up ---------- */
 
@@ -273,16 +268,10 @@ export async function loadDay(date: string) {
 
 export function select(s: Selection | null) {
   if (world.riding && (s === null || !('id' in s) || s.id !== world.riding.id)) world.stopRide();
-  set({ selection: s, trip: null, flight: undefined, departures: null });
+  set({ selection: s, trip: null, departures: null });
   world.fleet.selected = s && (s.kind === 'vehicle' || s.kind === 'plane') ? s.id : null;
   paintFocus();
   refreshSelection();
-  if (s?.kind === 'plane') {
-    const call = world.fleet.planes.get(s.id)?.data.call ?? '';
-    json<FlightRoute | null>(`/api/flight/${encodeURIComponent(call)}`)
-      .then((flight) => get().selection === s && set({ flight }))
-      .catch(() => get().selection === s && set({ flight: null }));
-  }
 }
 
 function refreshSelection() {

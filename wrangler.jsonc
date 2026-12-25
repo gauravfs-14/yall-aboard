@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "yall-aboard",
+  "main": "cloud/relay.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist-cloud",
+    "binding": "ASSETS",
+    // Everything but the live feeds is a plain file and never starts the Worker.
+    "run_worker_first": ["/feed/*"]
+  },
+  "routes": [{ "pattern": "yallaboard.gaurabchhetri.com.np", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}
