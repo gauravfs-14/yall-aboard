@@ -71,6 +71,7 @@ export class Schedule {
       agency: { id: cfg.id, name: cfg.name, city: cfg.city, tz: c.tz, live: !!cfg.positions || cfg.id === 'amtrak', from: c.from, to: c.to },
       routes: c.routes,
       shapes: c.shapes,
+      heights: c.heights,
       shapeRoute,
       stops: c.stops,
     };
@@ -78,7 +79,7 @@ export class Schedule {
 
   line(shape: number) {
     return (this.lines[shape] ??= (() => {
-      const line = decodeLine(this.c.shapes[shape]);
+      const line = decodeLine(this.c.shapes[shape], 6);
       return { line, cum: cumulative(line) };
     })());
   }

@@ -9,6 +9,7 @@ import { realtime } from './live.ts';
 import { flightRoute, planes } from './planes.ts';
 import { nearTexas } from './region.ts';
 import { Schedule } from './schedule.ts';
+import { readTile } from './tiles.ts';
 import { serviceStart } from './time.ts';
 import { traffic } from './traffic.ts';
 
@@ -91,6 +92,14 @@ app.get('/api/stop/:agency', async (c) => {
   const at = Number(c.req.query('at') ?? 0) || 0;
   const state = at ? undefined : await live.get(s.cfg.id)?.get();
   return c.json(s.departures(ids, at || seconds(), state?.lookup ?? null));
+});
+
+/** The streets of one map tile, stored compressed. */
+app.get('/api/streets/:x/:y', (c) => {
+  const z = readTile(`${c.req.param('x')}/${c.req.param('y')}`);
+  c.header('cache-control', 'public, max-age=86400');
+  if (!z) return c.json(null);
+  return c.body(new Uint8Array(z), 200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
 });
 
 app.get('/api/planes', async (c) => c.json(await planes.get()));

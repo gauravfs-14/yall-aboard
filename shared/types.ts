@@ -29,11 +29,12 @@ export interface RouteInfo {
   mode: Mode;
 }
 
-/** Static network for one agency. Shapes are encoded polylines. */
+/** Static network for one agency. Shapes are encoded polylines with six decimals. */
 export interface Network {
   agency: AgencyInfo;
   routes: RouteInfo[];
   shapes: string[];
+  heights: (number[] | 0)[];
   /** Route indices drawn by each shape. */
   shapeRoute: number[];
   stops: { id: string[]; name: string[]; lon: number[]; lat: number[]; rail: number[] };
@@ -121,7 +122,11 @@ export interface RoadSpeed {
   mph: number;
   minutes: number;
   updated: string;
+  /** Encoded polyline with six decimals. */
   line: string;
+  /** Height in decimetres and number of lanes at each point, when the stretch is known in the street network. */
+  h: number[] | 0;
+  lanes: number[] | null;
 }
 
 export interface Incident {

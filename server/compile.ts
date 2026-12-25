@@ -1,16 +1,24 @@
 /**
- * Compiles GTFS zips into one compact file per agency: `npm run data [agency ...]`
+ * Compiles GTFS zips into one compact file per agency, and OpenStreetMap into the streets they run on: `npm run data`
  *
  * Trips repeat the same running times all day, so times are stored once per distinct profile and a trip
  * is just (pattern, profile, service, start). CapMetro goes from 243 MB of CSV to a few MB.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { gzipSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
-import { cumulative, encodeLine, haversine, interpolate, simplify, snapToLine, type LngLat } from '../shared/geo.ts';
+import { cumulative, decodeLine, encodeLine, haversine, interpolate, simplify, snapToLine, type LngLat } from '../shared/geo.ts';
 import type { Mode, RouteInfo } from '../shared/types.ts';
+import { KLASS } from '../shared/roads.ts';
 import { AGENCIES, type AgencyConfig } from './agencies.ts';
 import { eachRecord } from './csv.ts';
+import { Matcher } from './match.ts';
+import { readOsm, TILE_Z, tileKey } from './osm.ts';
+import { buildNetwork, cutTiles } from './roads.ts';
+import { writeTiles } from './tiles.ts';
+import { roadLinks, type PlacedLink } from './traffic.ts';
 
 export interface Compiled {
   id: string;
@@ -19,7 +27,10 @@ export interface Compiled {
   to: string;
   routes: RouteInfo[];
   stops: { id: string[]; name: string[]; lon: number[]; lat: number[]; rail: number[] };
+  /** Encoded polylines with six decimals. */
   shapes: string[];
+  /** Height above the ground at each point of a shape in decimetres, as differences. Zero for a shape that stays down. */
+  heights: (number[] | 0)[];
   patterns: { route: number; shape: number; head: string; stops: number[]; d: number[] }[];
   /** Arrivals then departures, in seconds after the trip's start. */
   profiles: number[][];
@@ -206,7 +217,7 @@ export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
     const total = cum[cum.length - 1];
     const feed = pts.length > 1 && pts[pts.length - 1].d > 0 && pts.every((p, i) => p.d >= 0 && (i === 0 || p.d >= pts[i - 1].d)) ? pts.map((p) => p.d) : null;
     // CapMetro publishes a copy of the same shape for nearly every trip.
-    const enc = encodeLine(kept);
+    const enc = encodeLine(kept, 6);
     let ix = shapeByLine.get(enc);
     if (ix === undefined) {
       ix = shapes.length;
@@ -302,7 +313,7 @@ export function compile(cfg: AgencyConfig, zip: Uint8Array): Compiled {
       if (d > to) to = d;
     }
   }
-  return { id: cfg.id, tz, from, to, routes, stops, shapes, patterns, profiles, services, trips };
+  return { id: cfg.id, tz, from, to, routes, stops, shapes, heights: shapes.map(() => 0 as const), patterns, profiles, services, trips };
 }
 
 /** Distance of every stop along the shape, in metres, never going backwards. */
@@ -338,29 +349,133 @@ function fillTimes(times: { arr: number; dep: number }[], d: number[]) {
   }
 }
 
+/** Moves every shape onto the real streets or tracks, and every stop along with it. */
+export function settle(c: Compiled, road: Matcher, rail: Matcher): { share: number; moved: number } {
+  const mode = c.shapes.map(() => 'bus' as Mode);
+  for (const p of c.patterns) mode[p.shape] = c.routes[p.route].mode;
+  let share = 0;
+  let moved = 0;
+  const alongs = c.shapes.map((s, i) => {
+    const line = decodeLine(s, 6);
+    const m = mode[i];
+    const light = (k: number) => k === KLASS.light || k === KLASS.tram;
+    const hit = (m === 'bus' ? road : rail).match(line, { rail: m !== 'bus', round: m === 'bus' ? 3.6 : 5, likes: m === 'bus' ? undefined : m === 'lightrail' || m === 'streetcar' ? light : (k) => !light(k) });
+    // A shape that is mostly elsewhere, or outside Texas, stays as the agency drew it.
+    if (!hit || hit.share < (c.id === 'amtrak' ? 0.02 : 0.5)) return null;
+    share += hit.share;
+    moved++;
+    c.shapes[i] = encodeLine(hit.line, 6);
+    let last = 0;
+    const h = hit.h.map((y) => {
+      const v = Math.round(y * 10);
+      const d = v - last;
+      last = v;
+      return d;
+    });
+    c.heights[i] = h.some((v) => v) ? h : 0;
+    const placed = decodeLine(c.shapes[i], 6);
+    return { along: hit.along, line: placed, cum: cumulative(placed) };
+  });
+  for (const p of c.patterns) {
+    const a = alongs[p.shape];
+    if (!a) continue;
+    let last = 0;
+    p.d = p.d.map((d, i) => {
+      const guess = a.along(d);
+      const stop: LngLat = [c.stops.lon[p.stops[i]], c.stops.lat[p.stops[i]]];
+      // The pole itself says best where the bus stops, as long as it is close by.
+      const s = snapToLine(a.line, a.cum, stop, Math.max(last, guess - 40), Math.max(last, guess + 40));
+      last = Math.max(last, Math.round(s.off < 45 ? s.along : guess));
+      return last;
+    });
+  }
+  return { share: moved ? share / moved : 0, moved };
+}
+
+const DAY = 86400_000;
+
+/** Downloads to data/cache, once a day at most. */
+async function fetched(name: string, url: string, age = DAY): Promise<string> {
+  const path = `data/cache/${name}`;
+  if (existsSync(path) && Date.now() - statSync(path).mtimeMs < age) return path;
+  const res = await fetch(url, { signal: AbortSignal.timeout(1800_000), headers: { 'user-agent': 'Mozilla/5.0 (GTFS fetcher)' } });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  await pipeline(Readable.fromWeb(res.body as never), createWriteStream(`${path}.part`));
+  renameSync(`${path}.part`, path);
+  return path;
+}
+
+const OSM = 'https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf';
+
 async function main() {
-  const wanted = process.argv.slice(2);
-  mkdirSync('data', { recursive: true });
+  mkdirSync('data/cache', { recursive: true });
   const today = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-  let ok = 0;
+  const done: Compiled[] = [];
   for (const cfg of AGENCIES) {
-    if (wanted.length && !wanted.includes(cfg.id)) continue;
-    const t0 = Date.now();
     try {
-      const res = await fetch(cfg.gtfs, { signal: AbortSignal.timeout(180_000), headers: { 'user-agent': 'Mozilla/5.0 (GTFS fetcher)' } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const c = compile(cfg, new Uint8Array(await res.arrayBuffer()));
+      const c = compile(cfg, new Uint8Array(readFileSync(await fetched(`${cfg.id}.zip`, cfg.gtfs))));
       if (!c.trips.id.length) throw new Error('no trips');
       if (c.to < today) throw new Error(`calendar ended ${c.to}`);
-      const out = gzipSync(JSON.stringify(c));
-      writeFileSync(`data/${cfg.id}.json.gz`, out);
-      ok++;
-      console.log(`${cfg.id.padEnd(10)} ${c.routes.length} routes, ${c.stops.id.length} stops, ${c.trips.id.length} trips, ${c.shapes.length} shapes, ${c.profiles.length} profiles, valid ${c.from}-${c.to}, ${(out.length / 1e6).toFixed(1)} MB, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+      done.push(c);
     } catch (e) {
       console.warn(`${cfg.id.padEnd(10)} skipped: ${(e as Error).message}`);
     }
   }
-  if (!ok) process.exit(1);
+  if (!done.length) process.exit(1);
+
+  console.log('Reading the streets of Texas, 730 MB the first time');
+  const links = await roadLinks().catch((e) => {
+    console.warn(`highway speeds: ${(e as Error).message}`);
+    return [];
+  });
+  const lines = new Map(done.map((c) => [c.id, c.shapes.map((s) => decodeLine(s, 6))]));
+  const osm = readOsm(await fetched('texas.osm.pbf', OSM, 30 * DAY), coverage(lines, links));
+  console.log(`${osm.ways.length} streets and tracks`);
+  const net = buildNetwork(osm);
+  const byMode = (rail: boolean) => done.flatMap((c) => {
+    const use = new Set(c.patterns.filter((p) => (c.routes[p.route].mode !== 'bus') === rail).map((p) => p.shape));
+    return lines.get(c.id)!.filter((_, i) => use.has(i));
+  });
+  const road = new Matcher(net, false, [...byMode(false), ...links.map((l) => l.line)]);
+  const rail = new Matcher(net, true, byMode(true));
+
+  for (const c of done) {
+    const t0 = Date.now();
+    const { share, moved } = settle(c, road, rail);
+    writeFileSync(`data/${c.id}.json.gz`, gzipSync(JSON.stringify(c)));
+    console.log(`${c.id.padEnd(10)} ${c.routes.length} routes, ${c.trips.id.length} trips, valid ${c.from}-${c.to}, ${moved} of ${c.shapes.length} shapes on the road, ${(share * 100).toFixed(1)}% of their length, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  }
+
+  const placed: Record<string, PlacedLink> = {};
+  for (const l of links) {
+    const m = road.match(l.line, { rail: false, round: 4, middle: true, likes: (k) => k <= KLASS.trunk || k === KLASS.ramp });
+    if (m && m.share > 0.6) placed[l.id] = { line: encodeLine(m.line, 6), h: m.h.map((y) => Math.round(y * 10)), lanes: m.lanes };
+  }
+  writeFileSync('data/links.json.gz', gzipSync(JSON.stringify(placed)));
+  console.log(`${Object.keys(placed).length} of ${links.length} measured highway stretches on the road`);
+  const n = writeTiles(cutTiles(net));
+  console.log(`${n} street tiles`);
+}
+
+/** The map tiles around everything that moves. */
+function coverage(lines: Map<string, LngLat[][]>, links: { line: LngLat[] }[]): Set<number> {
+  const out = new Set<number>();
+  const n = 2 ** TILE_Z;
+  const add = (line: LngLat[], grow: number) => {
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) / 0.01));
+      for (let k = 0; k <= steps; k++) {
+        const lon = a[0] + ((b[0] - a[0]) * k) / steps, lat = a[1] + ((b[1] - a[1]) * k) / steps;
+        if (lon < -107 || lon > -93 || lat < 25.5 || lat > 36.8) continue;
+        const key = tileKey(lon, lat);
+        for (let dx = -grow; dx <= grow; dx++) for (let dy = -grow; dy <= grow; dy++) out.add(key + dy * n + dx);
+      }
+    }
+  };
+  for (const [id, list] of lines) for (const l of list) add(l, id === 'amtrak' ? 1 : 2);
+  for (const l of links) add(l.line, 1);
+  return out;
 }
 
 if (import.meta.main ?? process.argv[1]?.endsWith('compile.ts')) await main();

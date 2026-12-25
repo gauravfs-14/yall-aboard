@@ -1,4 +1,6 @@
-import { bearing, cumulative, decodeBing, encodeLine, simplify, type LngLat } from '../shared/geo.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { bearing, cumulative, decodeBing, decodeLine, encodeLine, simplify, type LngLat } from '../shared/geo.ts';
 import type { Incident, RoadSpeed, TrafficResponse } from '../shared/types.ts';
 import { Cached, getJson } from './cache.ts';
 
@@ -64,7 +66,7 @@ export function shield(road: string): string {
  * TxDOT measures travel time between signs, and those stretches overlap: a 40-mile option and the 5-mile
  * pieces inside it. The shortest stretch is the most precise, so it claims the road and longer ones fill gaps.
  */
-export function untangle(raw: Tvt[]): RoadSpeed[] {
+export function untangle(raw: Tvt[]): (RoadSpeed & { raw: LngLat[] })[] {
   const lines = raw
     .filter((r) => r.avgSpeed > 0 && r.avgSpeed < 100 && r.tvtLink?.links?.length)
     .map((r) => {
@@ -79,7 +81,7 @@ export function untangle(raw: Tvt[]): RoadSpeed[] {
     .sort((a, b) => a.len - b.len);
 
   const taken = new Set<string>();
-  const out: RoadSpeed[] = [];
+  const out: (RoadSpeed & { raw: LngLat[] })[] = [];
   for (const { r, line } of lines) {
     const fine = densify(line, 120);
     const mine: string[] = [];
@@ -95,6 +97,9 @@ export function untangle(raw: Tvt[]): RoadSpeed[] {
           minutes: r.travelTimeMinutes,
           updated: r.timestampFormatted,
           line: encodeLine(simplify(run, 3).map((i) => run[i])),
+          h: 0,
+          lanes: null,
+          raw: run,
         });
       }
       run = [];
@@ -138,8 +143,30 @@ function densify(line: LngLat[], step: number): LngLat[] {
   return out;
 }
 
+/** A measured stretch after it was moved onto the carriageway, with height in dm and lanes at each point. */
+export interface PlacedLink {
+  line: string;
+  h: number[];
+  lanes: number[];
+}
+
+/** Every stretch TxDOT measures, for the compiler to place on the road. */
+export async function roadLinks(): Promise<{ id: string; line: LngLat[] }[]> {
+  return untangle(await all<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses')).map((r) => ({ id: r.id, line: r.raw }));
+}
+
+let placed: Record<string, PlacedLink> | null = null;
+function onRoad(r: RoadSpeed & { raw: LngLat[] }): RoadSpeed {
+  placed ??= existsSync('data/links.json.gz') ? JSON.parse(gunzipSync(readFileSync('data/links.json.gz')).toString()) : {};
+  const { raw: _, ...rest } = r;
+  const p = placed![r.id];
+  // Stretches are cut differently when a sensor is silent. Then the stored one may start or end elsewhere.
+  if (!p) return { ...rest, line: encodeLine(decodeLine(rest.line), 6) };
+  return { ...rest, line: p.line, h: p.h.some((v) => v) ? p.h : 0, lanes: p.lanes };
+}
+
 export const traffic = new Cached<TrafficResponse>('traffic', 120_000, { roads: [], incidents: [] }, async () => {
-  const roads = untangle(await all<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses'));
+  const roads = untangle(await all<Tvt>('GetTvtStatusListByDistrict', 'tvtStatuses')).map(onRoad);
   const raw = await all<RawIncident>('GetIncidentListByDistrict', 'incidents');
   const incidents: Incident[] = raw.flatMap((x) => {
     const lat = +(x.startLocation?.latString ?? 0);

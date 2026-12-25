@@ -8,7 +8,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "data": "node server/compile.ts",
+    "data": "node --max-old-space-size=12000 server/compile.ts",
     "dev": "node --watch-path=server --watch-path=shared server/index.ts & vite",
     "build": "vite build",
     "start": "NODE_ENV=production node server/index.ts",

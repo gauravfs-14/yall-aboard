@@ -3,6 +3,10 @@ export type LngLat = [number, number];
 export const EARTH = 6371008.8;
 const RAD = Math.PI / 180;
 
+/** Web Mercator, 0 to 1 across the world. */
+export const mercX = (lon: number) => (lon + 180) / 360;
+export const mercY = (lat: number) => 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI);
+
 export function haversine(a: LngLat, b: LngLat): number {
   const dLat = (b[1] - a[1]) * RAD;
   const dLon = (b[0] - a[0]) * RAD;
@@ -111,8 +115,9 @@ export function simplify(line: LngLat[], tolerance: number): number[] {
   return out;
 }
 
-/** Google encoded polyline, precision 1e-5. */
-export function encodeLine(line: LngLat[]): string {
+/** Google encoded polyline. Five decimals is a metre, which does for road links. Lanes need six. */
+export function encodeLine(line: LngLat[], digits = 5): string {
+  const k = 10 ** digits;
   let px = 0;
   let py = 0;
   let out = '';
@@ -125,8 +130,8 @@ export function encodeLine(line: LngLat[]): string {
     out += String.fromCharCode(n + 63);
   };
   for (const [lon, lat] of line) {
-    const x = Math.round(lon * 1e5);
-    const y = Math.round(lat * 1e5);
+    const x = Math.round(lon * k);
+    const y = Math.round(lat * k);
     put(y - py);
     put(x - px);
     px = x;
@@ -135,7 +140,8 @@ export function encodeLine(line: LngLat[]): string {
   return out;
 }
 
-export function decodeLine(s: string): LngLat[] {
+export function decodeLine(s: string, digits = 5): LngLat[] {
+  const k = 10 ** digits;
   const out: LngLat[] = [];
   let i = 0;
   let x = 0;
@@ -154,7 +160,7 @@ export function decodeLine(s: string): LngLat[] {
   while (i < s.length) {
     y += get();
     x += get();
-    out.push([x / 1e5, y / 1e5]);
+    out.push([x / k, y / k]);
   }
   return out;
 }
